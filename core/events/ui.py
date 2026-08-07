@@ -1,0 +1,49 @@
+"""User intents published by the UI.
+
+The UI only publishes intents and subscribes to results; it holds no business
+logic and decides nothing on its own.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from core.events.base import AudioDeviceRole, Event
+from core.models.audio import AudioDeviceInfo
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StartSessionRequested(Event):
+    """The user pressed start."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StopSessionRequested(Event):
+    """The user pressed stop."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MicrophoneMuteToggled(Event):
+    """The user muted or unmuted the microphone."""
+
+    muted: bool
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DeviceSelectionRequested(Event):
+    """The user picked a device for a role."""
+
+    role: AudioDeviceRole
+    device: AudioDeviceInfo
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PrompterToggleRequested(Event):
+    """The user switched the voice prompter on or off."""
+
+    enabled: bool
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ConversationClearRequested(Event):
+    """The user asked to clear the conversation log."""

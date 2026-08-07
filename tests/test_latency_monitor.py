@@ -1,0 +1,191 @@
+"""Latency monitor: the two second budget must be measurable, not assumed."""
+
+from __future__ import annotations
+
+import time
+from uuid import UUID
+
+import pytest
+
+from core.event_bus import EventBus
+from core.events.audio import SpeechStarted, UtteranceCaptured
+from core.events.base import PipelineId, new_correlation_id
+from core.events.stt import TranscriptFinalized, TranscriptionStarted
+from core.events.system import (
+    LatencyBudgetExceeded,
+    LatencyMeasured,
+    UtteranceCompleted,
+)
+from core.events.translation import TranslationCompleted, TranslationStarted
+from core.models.latency import PipelineStage
+from services.latency import LatencyMonitor
+from tests.conftest import make_frame, record_all
+
+
+def at(offset_ms: float, base: float) -> float:
+    """Absolute perf_counter value ``offset_ms`` after ``base``."""
+    return base + offset_ms / 1000.0
+
+
+async def run_utterance(
+    bus: EventBus,
+    correlation_id: UUID,
+    *,
+    base: float,
+    stt_ms: float = 100.0,
+    translation_ms: float = 200.0,
+    total_ms: float = 400.0,
+    pipeline: PipelineId = PipelineId.INBOUND,
+) -> None:
+    """Publish a full sequence of stage events with controlled timings."""
+    cid, source, target = correlation_id, pipeline.source_language, pipeline.target_language
+    bus.publish(SpeechStarted(correlation_id=cid, pipeline=pipeline, created_at=base))
+    bus.publish(
+        UtteranceCaptured(
+            correlation_id=cid, pipeline=pipeline, created_at=at(20, base), frame=make_frame()
+        )
+    )
+    bus.publish(
+        TranscriptionStarted(
+            correlation_id=cid, pipeline=pipeline, created_at=at(20, base), language=source
+        )
+    )
+    bus.publish(
+        TranscriptFinalized(
+            correlation_id=cid,
+            pipeline=pipeline,
+            created_at=at(20 + stt_ms, base),
+            text="text",
+            language=source,
+            confidence=0.9,
+            duration_ms=1000.0,
+        )
+    )
+    bus.publish(
+        TranslationStarted(
+            correlation_id=cid,
+            pipeline=pipeline,
+            created_at=at(20 + stt_ms, base),
+            source_language=source,
+            target_language=target,
+        )
+    )
+    bus.publish(
+        TranslationCompleted(
+            correlation_id=cid,
+            pipeline=pipeline,
+            created_at=at(20 + stt_ms + translation_ms, base),
+            source_text="text",
+            translated_text="текст",
+            source_language=source,
+            target_language=target,
+        )
+    )
+    bus.publish(
+        UtteranceCompleted(correlation_id=cid, pipeline=pipeline, created_at=at(total_ms, base))
+    )
+    await bus.drain()
+
+
+async def test_measures_every_stage(bus: EventBus) -> None:
+    listener = record_all(bus)
+    monitor = LatencyMonitor(bus)
+    monitor.start()
+    base = time.perf_counter()
+    await run_utterance(bus, new_correlation_id(), base=base)
+
+    measured = {e.stage: e.elapsed_ms for e in listener.of(LatencyMeasured)}  # type: ignore[attr-defined]
+    assert measured[PipelineStage.AUDIO_CAPTURE] == pytest.approx(20.0)
+    assert measured[PipelineStage.STT] == pytest.approx(100.0)
+    assert measured[PipelineStage.TRANSLATION] == pytest.approx(200.0)
+    assert measured[PipelineStage.END_TO_END] == pytest.approx(400.0)
+
+
+async def test_stages_are_grouped_by_correlation_id(bus: EventBus) -> None:
+    """Two utterances in flight must not mix their timings."""
+    listener = record_all(bus)
+    monitor = LatencyMonitor(bus)
+    monitor.start()
+    base = time.perf_counter()
+    first, second = new_correlation_id(), new_correlation_id()
+    await run_utterance(bus, first, base=base, stt_ms=100.0, total_ms=300.0)
+    await run_utterance(bus, second, base=base, stt_ms=500.0, total_ms=900.0)
+
+    by_id: dict[UUID, float] = {
+        e.correlation_id: e.elapsed_ms  # type: ignore[attr-defined]
+        for e in listener.of(LatencyMeasured)
+        if e.stage is PipelineStage.END_TO_END  # type: ignore[attr-defined]
+    }
+    assert by_id[first] == pytest.approx(300.0)
+    assert by_id[second] == pytest.approx(900.0)
+
+
+async def test_budget_violation_names_the_slowest_stage(bus: EventBus) -> None:
+    listener = record_all(bus)
+    monitor = LatencyMonitor(bus, budget_ms=2000.0)
+    monitor.start()
+    base = time.perf_counter()
+    await run_utterance(
+        bus, new_correlation_id(), base=base, stt_ms=400.0, translation_ms=2000.0, total_ms=2500.0
+    )
+
+    exceeded = listener.of(LatencyBudgetExceeded)
+    assert len(exceeded) == 1
+    assert exceeded[0].slowest_stage is PipelineStage.TRANSLATION  # type: ignore[attr-defined]
+    assert exceeded[0].total_ms == pytest.approx(2500.0)  # type: ignore[attr-defined]
+
+
+async def test_no_violation_within_budget(bus: EventBus) -> None:
+    listener = record_all(bus)
+    monitor = LatencyMonitor(bus, budget_ms=2000.0)
+    monitor.start()
+    await run_utterance(bus, new_correlation_id(), base=time.perf_counter(), total_ms=900.0)
+    assert listener.count(LatencyBudgetExceeded) == 0
+
+
+async def test_completed_utterances_are_forgotten(bus: EventBus) -> None:
+    monitor = LatencyMonitor(bus)
+    monitor.start()
+    await run_utterance(bus, new_correlation_id(), base=time.perf_counter())
+    assert monitor.tracked_count == 0
+
+
+async def test_stale_tracks_are_evicted(bus: EventBus) -> None:
+    """An utterance that never completes must not leak."""
+    monitor = LatencyMonitor(bus, sample_ttl_ms=50.0)
+    monitor.start()
+    base = time.perf_counter()
+    abandoned = new_correlation_id()
+    bus.publish(
+        SpeechStarted(correlation_id=abandoned, pipeline=PipelineId.INBOUND, created_at=base)
+    )
+    await bus.drain()
+    assert monitor.tracked_count == 1
+
+    await run_utterance(bus, new_correlation_id(), base=at(1000, base), total_ms=100.0)
+    assert monitor.tracked_count == 0
+
+
+async def test_monitor_ignores_its_own_events(bus: EventBus) -> None:
+    """Measuring a measurement would be an endless loop."""
+    monitor = LatencyMonitor(bus)
+    monitor.start()
+    bus.publish(
+        LatencyMeasured(
+            correlation_id=new_correlation_id(),
+            pipeline=PipelineId.OUTBOUND,
+            stage=PipelineStage.STT,
+            elapsed_ms=1.0,
+        )
+    )
+    await bus.drain()
+    assert monitor.tracked_count == 0
+
+
+async def test_stop_clears_pending_tracks(bus: EventBus) -> None:
+    monitor = LatencyMonitor(bus)
+    monitor.start()
+    bus.publish(SpeechStarted(correlation_id=new_correlation_id(), pipeline=PipelineId.INBOUND))
+    await bus.drain()
+    monitor.stop()
+    assert monitor.tracked_count == 0

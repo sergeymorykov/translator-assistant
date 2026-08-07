@@ -4,8 +4,6 @@
 
 Desktop application that helps a Russian-speaking student communicate with an English-speaking person during online meetings.
 
-The application performs real-time speech recognition, translation and speech synthesis.
-
 Target meeting platform:
 - Yandex Telemost
 
@@ -42,3 +40,61 @@ The assistant has two equally important responsibilities:
    - allowing the user to repeat it aloud.
 
 The synthesized English speech is intended for the user only and is never automatically transmitted to the meeting.
+
+## Two independent pipelines
+
+Those two responsibilities are implemented as two pipelines running at the same time.
+
+### INBOUND — understand the other person
+
+```
+Yandex Telemost
+  -> system audio capture (WASAPI loopback)
+  -> voice activity detection
+  -> speech recognition (English)
+  -> translation EN -> RU
+  -> Russian text on screen
+```
+
+This pipeline never synthesizes speech.
+
+### OUTBOUND — help the user speak (voice prompter)
+
+```
+User microphone
+  -> voice activity detection
+  -> speech recognition (Russian)
+  -> translation RU -> EN
+  -> English text on screen
+  -> streaming speech synthesis (English)
+  -> playback in the user headphones only
+```
+
+The synthesized English speech is a voice prompter.
+
+The user hears the correct pronunciation and repeats the phrase out loud.
+
+**The synthesized speech is never sent to the other person.**
+
+There is no virtual microphone and no audio route towards the meeting.
+
+The two pipelines are independent.
+
+A failure in one pipeline never stops the other one.
+
+If the remote participant starts speaking while the prompter is playing, playback is interrupted immediately (barge-in).
+
+## Translation style
+
+The application supports exactly one style: Academic Student.
+
+Business, casual and other styles are not supported and are not planned.
+
+See `STYLE.md` and `config/prompts.py`.
+
+## Documents
+
+- `ARCHITECTURE.md` — architectural rules
+- `STYLE.md` — translation style
+- `ROADMAP.md` — development phases
+- `TASKS.md` — current tasks

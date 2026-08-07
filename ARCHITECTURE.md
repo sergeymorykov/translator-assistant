@@ -1,5 +1,7 @@
 # Architecture
 
+## Core principles
+
 The application is event-driven.
 
 Every module has exactly one responsibility.
@@ -13,6 +15,8 @@ No global variables.
 Every service is replaceable.
 
 Every module must be independently testable.
+
+**Every module must fail independently.**
 
 Streaming is preferred everywhere.
 
@@ -28,3 +32,102 @@ Maximum function length:
 
 Target latency:
 less than two seconds.
+
+## Two independent pipelines
+
+`PipelineId.INBOUND` — understand the remote participant:
+
+```
+system loopback -> VAD -> STT (en) -> translation EN->RU -> Russian text
+```
+
+`PipelineId.OUTBOUND` — voice prompter for the user:
+
+```
+microphone -> VAD -> STT (ru) -> translation RU->EN -> English text
+                                                    -> streaming TTS (en) -> headphones
+```
+
+Both pipelines share one set of event types, distinguished by the `pipeline` field of every event.
+
+Subscribers filter by pipeline at subscription time.
+
+The pipelines are independent: a failure in one never stops the other.
+
+## Audio routing
+
+Audio devices have exactly three roles:
+
+- `MICROPHONE` — the user voice, feeds OUTBOUND
+- `SYSTEM_LOOPBACK` — the meeting audio, feeds INBOUND
+- `MONITOR_OUTPUT` — the user headphones, the only playback target
+
+There is no virtual microphone role.
+
+Synthesized speech is never routed towards the meeting.
+
+This is enforced by the type system: `PrompterPlaybackRequested` accepts `MONITOR_OUTPUT` only.
+
+## Speech synthesis is always streaming
+
+TTS providers must emit audio chunks while generating.
+
+Playback must start after the first chunk, never after the whole sentence.
+
+A provider that returns a complete audio file is incompatible with this architecture.
+
+Reason: full-sentence synthesis consumes the entire two second latency budget.
+
+## Barge-in is mandatory
+
+If the remote participant starts speaking while the prompter is playing, playback stops immediately.
+
+Barge-in is a required behaviour, not a future improvement.
+
+## Conversation context
+
+Translation is never performed on an isolated phrase.
+
+`ConversationMemory` keeps the last N turns of both speakers and publishes the current context window.
+
+Without preceding context an LLM cannot resolve pronouns, abbreviations and terminology.
+
+## Separation of responsibilities
+
+`EventBus` only delivers events. It contains no business logic.
+
+`PipelineController` owns the lifecycle of both pipelines:
+start, stop, cancel, replay, barge-in, state transitions, queue management, degradation rules.
+
+Decision rules are pure modules without subscriptions
+(`pipeline/barge_in.py`, `pipeline/degradation.py`, `pipeline/state.py`);
+only the controller subscribes and publishes.
+
+## Provider based external services
+
+Business logic never imports a concrete AI vendor.
+
+STT, translation and TTS are used through protocols only.
+
+Replacing an engine means adding one provider file and changing nothing else.
+
+All provider methods are asynchronous and streaming.
+
+## Graceful degradation
+
+| Failing service | Application behaviour |
+| --- | --- |
+| Translation | the original recognized text is shown, the pipeline keeps running |
+| TTS | the English text is shown, the prompter is marked unavailable |
+| Playback | playback is cancelled, both pipelines keep running |
+| STT of one pipeline | the other pipeline keeps working fully |
+
+An exception inside a subscriber is logged and published as `ErrorOccurred`.
+
+It never kills the bus worker and never affects other subscribers.
+
+## Latency
+
+Every event carries `correlation_id` and `created_at` based on `time.perf_counter()`.
+
+`LatencyMonitor` measures every stage and the end to end time, and reports budget violations.

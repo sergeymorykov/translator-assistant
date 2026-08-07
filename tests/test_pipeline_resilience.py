@@ -1,0 +1,171 @@
+"""Barge-in, prompter control and graceful degradation in the running controller."""
+
+from __future__ import annotations
+
+import asyncio
+
+from core.event_bus import EventBus
+from core.events.audio import SpeechStarted, UtteranceCaptured
+from core.events.base import PipelineId, new_correlation_id
+from core.events.prompter import (
+    PlaybackCancelled,
+    PrompterEnabledChanged,
+    PrompterPlaybackFinished,
+    PrompterPlaybackStarted,
+    PrompterReplayRequested,
+    SpeechAudioChunkReady,
+    StopPlaybackRequested,
+)
+from core.events.system import ServiceHealthChanged
+from core.events.translation import TranslationCompleted, TranslationSkipped
+from core.events.ui import PrompterToggleRequested
+from core.models.enums import Language, PipelineState, PlaybackStopReason
+from core.models.health import ServiceHealth, ServiceKind
+from pipeline.controller import PipelineController
+from services.stt import MockSpeechToTextProvider
+from services.translation import MockTranslationProvider, strip_marker
+from services.tts import MockTextToSpeechProvider
+from tests.conftest import make_frame, record_all
+from tests.harness import Harness, speak_into
+
+# -- barge-in --------------------------------------------------------------
+
+
+async def test_remote_speech_interrupts_the_prompter(bus: EventBus) -> None:
+    """The user must hear the other person, not a pronunciation hint."""
+    listener = record_all(bus)
+    controller = PipelineController(
+        bus,
+        inbound_stt=MockSpeechToTextProvider(Language.EN),
+        outbound_stt=MockSpeechToTextProvider(
+            Language.RU, transcripts=["длинная фраза для синтеза"]
+        ),
+        translator=MockTranslationProvider(),
+        tts=MockTextToSpeechProvider(chunk_delay=0.01),
+    )
+    controller.attach()
+    await controller.start()
+
+    bus.publish(
+        UtteranceCaptured(
+            correlation_id=new_correlation_id(),
+            pipeline=PipelineId.OUTBOUND,
+            frame=make_frame(),
+        )
+    )
+    # Wait until audio is actually being heard, not merely queued for synthesis.
+    while listener.count(SpeechAudioChunkReady) < 2:
+        await asyncio.sleep(0.005)
+        await bus.drain()
+    heard = listener.count(SpeechAudioChunkReady)
+
+    bus.publish(SpeechStarted(correlation_id=new_correlation_id(), pipeline=PipelineId.INBOUND))
+    await bus.drain()
+
+    stops = listener.of(StopPlaybackRequested)
+    cancels = listener.of(PlaybackCancelled)
+    assert len(stops) == 1
+    assert stops[0].reason is PlaybackStopReason.BARGE_IN  # type: ignore[attr-defined]
+    assert len(cancels) == 1
+    assert cancels[0].reason is PlaybackStopReason.BARGE_IN  # type: ignore[attr-defined]
+    assert cancels[0].played_ms > 0, "the interrupted phrase must report what was heard"  # type: ignore[attr-defined]
+    assert listener.count(PrompterPlaybackFinished) == 0
+    assert listener.count(SpeechAudioChunkReady) < heard + 5, "synthesis must stop promptly"
+    assert not controller.is_playing
+    await controller.stop()
+    controller.detach()
+
+
+async def test_local_speech_does_not_interrupt(harness: Harness) -> None:
+    harness.bus.publish(
+        SpeechStarted(correlation_id=new_correlation_id(), pipeline=PipelineId.OUTBOUND)
+    )
+    await harness.bus.drain()
+    assert harness.listener.count(StopPlaybackRequested) == 0
+
+
+# -- prompter control ------------------------------------------------------
+
+
+async def test_prompter_can_be_switched_off(harness: Harness) -> None:
+    """Switching the voice off keeps the English text on screen."""
+    harness.bus.publish(PrompterToggleRequested(enabled=False))
+    await harness.bus.drain()
+    await speak_into(harness, PipelineId.OUTBOUND, "привет")
+
+    assert harness.listener.count(TranslationCompleted) == 1
+    assert harness.listener.count(SpeechAudioChunkReady) == 0
+    assert not harness.controller.prompter_enabled
+
+
+async def test_replay_speaks_the_last_prompt_again(harness: Harness) -> None:
+    await speak_into(harness, PipelineId.OUTBOUND, "повтори это")
+    first = harness.listener.count(PrompterPlaybackStarted)
+
+    harness.bus.publish(PrompterReplayRequested())
+    await harness.bus.drain()
+
+    assert harness.listener.count(PrompterPlaybackStarted) == first + 1
+
+
+async def test_replay_without_a_prompt_does_nothing(harness: Harness) -> None:
+    harness.bus.publish(PrompterReplayRequested())
+    await harness.bus.drain()
+    assert harness.listener.count(PrompterPlaybackStarted) == 0
+
+
+# -- degradation -----------------------------------------------------------
+
+
+async def test_translation_failure_shows_the_original_text(harness: Harness) -> None:
+    harness.translator.set_available(False)
+    await speak_into(harness, PipelineId.INBOUND, "the meeting starts at five")
+
+    skipped = harness.listener.of(TranslationSkipped)
+    assert len(skipped) == 1
+    assert skipped[0].source_text == "the meeting starts at five"  # type: ignore[attr-defined]
+    assert harness.memory.window().turns[0].source_text == "the meeting starts at five"
+
+
+async def test_translation_failure_degrades_the_pipeline_state(harness: Harness) -> None:
+    harness.translator.set_available(False)
+    await speak_into(harness, PipelineId.INBOUND, "hello")
+
+    assert harness.controller.state_of(PipelineId.INBOUND) is PipelineState.DEGRADED
+    health = harness.listener.of(ServiceHealthChanged)
+    assert health[0].service is ServiceKind.TRANSLATION  # type: ignore[attr-defined]
+    assert health[0].health is ServiceHealth.DEGRADED  # type: ignore[attr-defined]
+
+
+async def test_one_failing_pipeline_does_not_stop_the_other(harness: Harness) -> None:
+    """Inbound recognition dying must leave the prompter fully working."""
+    harness.inbound_stt.set_available(False)
+    await speak_into(harness, PipelineId.INBOUND, "ignored")
+    await speak_into(harness, PipelineId.OUTBOUND, "это должно сработать")
+
+    assert harness.controller.state_of(PipelineId.OUTBOUND) is not PipelineState.STOPPED
+    completed = harness.listener.of(TranslationCompleted)
+    assert len(completed) == 1
+    assert strip_marker(completed[0].translated_text) == "это должно сработать"  # type: ignore[attr-defined]
+    assert harness.listener.count(PrompterPlaybackFinished) == 1
+
+
+async def test_tts_failure_keeps_the_text_and_silences_the_voice(harness: Harness) -> None:
+    harness.tts.set_available(False)
+    await speak_into(harness, PipelineId.OUTBOUND, "текст остаётся")
+
+    assert harness.listener.count(TranslationCompleted) == 1
+    assert harness.listener.count(SpeechAudioChunkReady) == 0
+    disabled = harness.listener.of(PrompterEnabledChanged)
+    assert disabled and disabled[-1].enabled is False  # type: ignore[attr-defined]
+    assert not harness.controller.prompter_enabled
+
+
+async def test_recovery_returns_the_pipeline_to_running(harness: Harness) -> None:
+    harness.translator.set_available(False)
+    await speak_into(harness, PipelineId.INBOUND, "first")
+    assert harness.controller.state_of(PipelineId.INBOUND) is PipelineState.DEGRADED
+
+    harness.translator.set_available(True)
+    await speak_into(harness, PipelineId.INBOUND, "second")
+    assert harness.controller.state_of(PipelineId.INBOUND) is PipelineState.RUNNING
