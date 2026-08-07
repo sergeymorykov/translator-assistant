@@ -1,38 +1,53 @@
-# Development Roadmap
-
 Phase 1
 
-- Project architecture
-- UI
-- Logging
-- Settings
+Core
+
+UI
+
+EventBus
+
+---------------------
 
 Phase 2
 
-- Audio capture
-- Virtual devices
-- Voice activity detection
+Audio Capture
+
+---------------------
 
 Phase 3
 
-- Streaming STT
+Streaming Whisper
+
+---------------------
 
 Phase 4
 
-- Translation
+Translation Engine
+
+---------------------
 
 Phase 5
 
-- TTS
+Speaking Assistant
+
+✔ English TTS
+
+✔ Adjustable speed
+
+✔ Repeat
+
+✔ Karaoke highlighting
+
+✔ Headphone playback
+
+---------------------
 
 Phase 6
 
-- EventBus integration
+Conversation Manager
+
+---------------------
 
 Phase 7
 
-- Performance optimization
-
-Phase 8
-
-- Packaging
+Performance
