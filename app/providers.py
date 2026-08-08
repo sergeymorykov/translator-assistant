@@ -6,24 +6,33 @@ the provider protocols.
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 from dataclasses import dataclass
 
-from config import credentials
+from config import credentials, settings
 from core.models.enums import Language
+from services.preloadable import PreloadableProvider
 from services.simulation.scripted_input import ScriptedRecognizer
 from services.stt.mock_provider import MockSpeechToTextProvider
 from services.stt.model_pool import ModelSpec, WhisperModelPool
 from services.stt.scripted_provider import ScriptedSpeechToTextProvider
-from services.stt.stt_provider import PreloadableProvider, SpeechToTextProvider
+from services.stt.stt_provider import SpeechToTextProvider
 from services.stt.whisper_provider import WhisperSpeechToTextProvider
 from services.translation.claude_translator import ClaudeTranslationProvider
 from services.translation.mock_translator import MockTranslationProvider
 from services.translation.translator import TranslationProvider
+from services.tts.edge_provider import EdgeTextToSpeechProvider
 from services.tts.mock_provider import MockTextToSpeechProvider
+from services.tts.piper_provider import PiperTextToSpeechProvider
 from services.tts.tts_provider import TextToSpeechProvider
+from services.tts.voice_pool import PiperVoicePool
 
 logger = logging.getLogger(__name__)
+
+_PIPER = "piper"
+_EDGE = "edge"
+_MOCK = "mock"
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,13 +56,17 @@ class Providers:
     async def preload(self) -> bool:
         """Load and warm up anything heavy before the first utterance.
 
-        Returns False when an engine could not be loaded; the application still
-        runs, it just cannot transcribe.
+        Returns False when recognition could not be loaded; the application
+        still runs, it just cannot transcribe. A voice that fails to load is not
+        part of that answer: it costs the user the prompter's voice, not the
+        conversation, and the pipeline degrades to text on its own.
         """
         ready = True
         for provider in (self.inbound_stt, self.outbound_stt):
             if isinstance(provider, PreloadableProvider):
                 ready = await provider.preload() and ready
+        if isinstance(self.tts, PreloadableProvider) and not await self.tts.preload():
+            logger.warning("The voice could not be loaded; the prompter stays text only")
         return ready
 
     async def aclose(self) -> None:
@@ -66,8 +79,10 @@ def build_providers(
     *,
     recognition: bool = True,
     translation: bool = True,
+    synthesis: bool = True,
     chunk_delay: float = 0.005,
     model: ModelSpec | None = None,
+    engine: str = settings.TTS_ENGINE,
 ) -> Providers:
     """Assemble the engines.
 
@@ -75,7 +90,7 @@ def build_providers(
     same way speech does, instead of bypassing it.
     """
     translator = _build_translator(translation, chunk_delay)
-    tts = MockTextToSpeechProvider(chunk_delay=chunk_delay)
+    tts = _build_tts(engine if synthesis else _MOCK, chunk_delay)
     if not recognition:
         return _replayed_providers(translator, tts, chunk_delay)
 
@@ -112,6 +127,42 @@ def _build_translator(enabled: bool, chunk_delay: float) -> TranslationProvider:
         )
         return MockTranslationProvider(chunk_delay=chunk_delay)
     return ClaudeTranslationProvider()
+
+
+def _build_tts(engine: str, chunk_delay: float) -> TextToSpeechProvider:
+    """The voice the prompter speaks with.
+
+    A missing engine is not a failure: the application runs on the tone the mock
+    produces, and the English text is on screen either way.
+    """
+    resolved = _resolve_engine(engine)
+    if resolved == _PIPER:
+        return PiperTextToSpeechProvider(PiperVoicePool())
+    if resolved == _EDGE:
+        return EdgeTextToSpeechProvider()
+    return MockTextToSpeechProvider(chunk_delay=chunk_delay)
+
+
+def _resolve_engine(engine: str) -> str:
+    """Turn ``auto`` into a real choice: local first, then online, then mock."""
+    if engine != "auto":
+        return engine
+    for candidate, packages in ((_PIPER, ("piper",)), (_EDGE, ("edge_tts", "av"))):
+        if all(_installed(package) for package in packages):
+            return candidate
+    logger.warning(
+        "No speech synthesis engine is installed; the prompter will play a tone. "
+        'Install one with pip install -e ".[piper]"'
+    )
+    return _MOCK
+
+
+def _installed(package: str) -> bool:
+    """Whether a package can be imported without importing it."""
+    try:
+        return importlib.util.find_spec(package) is not None
+    except (ImportError, ValueError):
+        return False
 
 
 def _replayed_providers(

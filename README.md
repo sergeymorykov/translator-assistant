@@ -166,6 +166,50 @@ delivers the text in about three chunks rather than continuously.
 Nothing in the application caps this. A faster endpoint moves the number
 directly.
 
+## Speech synthesis
+
+The prompter speaks through one of two engines, both streaming, both playing
+into the headphones only.
+
+| engine | where it runs | install |
+| --- | --- | --- |
+| Piper | locally, on the CPU | `pip install -e ".[piper]"` |
+| Edge | Microsoft's online voices | `pip install -e ".[edge]"` |
+
+`TTS_ENGINE = "auto"` prefers Piper, falls back to Edge, and finally to the mock
+tone. Piper is preferred because it is local: the translation endpoint already
+spends the whole latency budget, and an online voice adds a network round trip
+on top of it. Edge sounds better, and is worth choosing on a fast connection.
+
+Without either package the application still runs — the English text appears as
+usual and the prompter plays a tone instead of speaking.
+
+The Piper voice (`PIPER_VOICE` in `config/settings.py`) is downloaded into
+`models/piper/` on first use. If the download fails, the message names the
+command to run by hand.
+
+Engines have their own sample rate and their own idea of a block: Piper hands
+over a whole sentence at 22.05 kHz, Edge sends MP3 at 24 kHz. Both are
+resampled to the project rate and re-cut into 40 ms blocks
+(`services/tts/framing.py`), so playback starts on the first block rather than
+after the phrase, and a barge-in falls silent within one block.
+
+Both engines accept a tempo: Piper scales the duration, Edge takes a percentage.
+Nothing in the interface changes it yet.
+
+### Latency
+
+Measured here on the CPU with `en_US-lessac-medium`, driving the whole
+application: **0.25 s to speak a four second phrase**, about 17x realtime. The
+voice loads and warms up once at start-up, which takes a few seconds and happens
+behind the already usable interface.
+
+Piper generates a sentence per pass, so the first block reaches the headphones
+when the first sentence is ready — after 145 ms of 254 ms for a two sentence
+prompt, and only at the end of the 248 ms for a one sentence one. Either way the
+prompter is a rounding error next to the 1.9-5.8 s the translation endpoint
+spent in the same run.
+
 ## Documents
 
 - `ARCHITECTURE.md` — architectural rules

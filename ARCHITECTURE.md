@@ -72,11 +72,18 @@ This is enforced by the type system: `PrompterPlaybackRequested` accepts `MONITO
 
 TTS providers must emit audio chunks while generating.
 
-Playback must start after the first chunk, never after the whole sentence.
+Playback must start after the first chunk, never after the whole phrase.
 
 A provider that returns a complete audio file is incompatible with this architecture.
 
-Reason: full-sentence synthesis consumes the entire two second latency budget.
+Reason: full-phrase synthesis consumes the entire two second latency budget.
+
+The granularity a provider can promise is its own. Piper generates one sentence
+per forward pass, so its first block arrives when the first sentence is ready,
+not before: measured here, a two sentence prompt started playing after 145 ms of
+254 ms of synthesis, and a one sentence prompt after all 248 ms of it. That is
+inside the budget because the whole phrase costs a quarter of a second, but it
+is a property of the engine, not a guarantee of the architecture.
 
 ## Barge-in is mandatory
 

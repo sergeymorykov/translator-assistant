@@ -76,10 +76,16 @@
 
 ## Phase 5 — Prompter
 
-- [ ] Piper provider
-- [ ] Edge provider
-- [ ] Adjustable speed
-- [ ] Karaoke highlighting
+- [x] Piper provider, local and streaming
+- [x] Edge provider, with streaming MP3 decoding
+- [x] Engine chosen automatically: local, then online, then the tone
+- [x] Engine PCM resampled and re-cut into playback blocks without seams
+- [x] Both engines honour the requested tempo
+- [x] Measured on the real engine: 0.25 s per four second phrase, 17x realtime
+- [ ] Speed control in the interface, carried into the synthesis call
+- [ ] Karaoke highlighting — Piper reports phoneme alignments, so the timings
+      can come from the engine rather than being estimated
+- [ ] Measure the online engine the same way
 
 ## Phase 6 — Conversation Manager
 

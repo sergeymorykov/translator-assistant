@@ -32,6 +32,34 @@ AUDIO_CHANNELS = 1
 # Prompter
 PROMPTER_ENABLED_BY_DEFAULT = True
 
+# Speech synthesis. "auto" prefers the local engine, then the network one, then
+# the mock. Piper is preferred because it is local: the translation endpoint
+# already spends the whole latency budget, so the prompter must not add a
+# network round trip on top of it.
+TTS_ENGINE = "auto"
+
+# A Piper voice is two files, "<name>.onnx" and "<name>.onnx.json", downloaded
+# on first use. "lessac" is the reference English voice; "medium" is the quality
+# tier that stays comfortably faster than realtime on a CPU.
+PIPER_VOICE = "en_US-lessac-medium"
+
+PIPER_VOICE_DIR = ROOT_DIR / "models" / "piper"
+
+EDGE_VOICE = "en-US-AriaNeural"
+
+# How much audio one playback block carries. Small enough that the first block
+# starts the sound almost immediately and a barge-in falls silent within a
+# block, large enough not to flood the bus with events.
+TTS_CHUNK_MS = 40.0
+
+# Playback tempo of the prompter; 1.0 is the voice's own. The user repeats the
+# phrase out loud, so being able to slow it down is the point of the control.
+PROMPTER_SPEED = 1.0
+
+PROMPTER_MIN_SPEED = 0.5
+
+PROMPTER_MAX_SPEED = 1.5
+
 # Conversation context
 CONVERSATION_CONTEXT_SIZE = 10
 

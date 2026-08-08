@@ -23,14 +23,12 @@ from core.models.health import ServiceKind
 from services.errors import ProviderError, ProviderUnavailableError
 from services.stt.model_pool import WhisperModelPool
 from services.stt.stt_provider import TranscriptChunk
+from services.thread_stream import Emit, stream_from_thread
 
 logger = logging.getLogger(__name__)
 
 _BEAM_SIZE = 1
 """Greedy decoding: beam search costs more time than the accuracy is worth here."""
-
-_END = object()
-"""Sentinel marking the end of the segment stream."""
 
 
 class WhisperSpeechToTextProvider:
@@ -72,18 +70,11 @@ class WhisperSpeechToTextProvider:
             yield TranscriptChunk(text="", confidence=0.0, is_final=True)
             return
 
-        queue: asyncio.Queue[Any] = asyncio.Queue()
-        loop = asyncio.get_running_loop()
-        worker = asyncio.create_task(
-            asyncio.to_thread(self._produce, samples, queue, loop),
+        segments = stream_from_thread(
+            lambda emit: self._produce(samples, emit),
             name=f"whisper:{self._language.value}",
         )
-        # Not awaited in a finally block: a consumer may stop early - barge-in
-        # does exactly that - and awaiting while the generator is being closed
-        # raises "async generator ignored GeneratorExit". The thread finishes on
-        # its own; this only makes sure its failure is not swallowed.
-        worker.add_done_callback(_report_worker_failure)
-        async for chunk in self._consume(queue):
+        async for chunk in self._consume(segments):
             yield chunk
 
     async def aclose(self) -> None:
@@ -96,14 +87,8 @@ class WhisperSpeechToTextProvider:
         if self._closed:
             raise ProviderUnavailableError(ServiceKind.STT, "provider is closed")
 
-    def _produce(
-        self, samples: Any, queue: asyncio.Queue[Any], loop: asyncio.AbstractEventLoop
-    ) -> None:
+    def _produce(self, samples: Any, emit: Emit) -> None:
         """Run Whisper and hand each segment to the loop. Runs in a thread."""
-
-        def emit(item: Any) -> None:
-            loop.call_soon_threadsafe(queue.put_nowait, item)
-
         try:
             model = self._pool.acquire()
             segments, _info = model.transcribe(
@@ -117,24 +102,17 @@ class WhisperSpeechToTextProvider:
             emit(error)
         except Exception as error:
             emit(ProviderError(ServiceKind.STT, f"transcription failed: {error}"))
-        finally:
-            emit(_END)
 
-    async def _consume(self, queue: asyncio.Queue[Any]) -> AsyncIterator[TranscriptChunk]:
+    async def _consume(self, segments: AsyncIterator[Any]) -> AsyncIterator[TranscriptChunk]:
         """Turn Whisper segments into transcript chunks as they arrive."""
         parts: list[str] = []
         scores: list[float] = []
-        while True:
-            item = await queue.get()
-            if item is _END:
-                break
-            if isinstance(item, ProviderError):
-                raise item
-            text = str(item.text).strip()
+        async for segment in segments:
+            text = str(segment.text).strip()
             if not text:
                 continue
             parts.append(text)
-            scores.append(_confidence_of(item))
+            scores.append(_confidence_of(segment))
             yield TranscriptChunk(
                 text=" ".join(parts), confidence=min(scores), is_final=False
             )
@@ -143,15 +121,6 @@ class WhisperSpeechToTextProvider:
             confidence=min(scores) if scores else 0.0,
             is_final=True,
         )
-
-
-def _report_worker_failure(task: asyncio.Task[None]) -> None:
-    """Log a recognition thread that died, instead of losing the exception."""
-    if task.cancelled():
-        return
-    error = task.exception()
-    if error is not None:
-        logger.error("Recognition thread failed", exc_info=error)
 
 
 def _confidence_of(segment: Any) -> float:

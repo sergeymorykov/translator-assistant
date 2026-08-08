@@ -12,6 +12,11 @@ from typing import Protocol, runtime_checkable
 
 from core.models.audio import AudioFrame
 from core.models.enums import Language
+from services.preloadable import PreloadableProvider
+
+__all__ = ["PreloadableProvider", "SpeechToTextProvider", "TranscriptChunk"]
+"""``PreloadableProvider`` is re-exported: synthesis loads a voice the same way
+recognition loads a model, so the protocol itself lives outside this package."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -21,18 +26,6 @@ class TranscriptChunk:
     text: str
     confidence: float
     is_final: bool
-
-
-@runtime_checkable
-class PreloadableProvider(Protocol):
-    """A provider with something heavy to load before the first utterance.
-
-    Optional: a provider that is ready immediately simply does not implement it.
-    """
-
-    async def preload(self) -> bool:
-        """Load and warm up. False when the engine is unavailable."""
-        ...
 
 
 @runtime_checkable
