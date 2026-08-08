@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from config import credentials
 from core.models.enums import Language
 from services.simulation.scripted_input import ScriptedRecognizer
 from services.stt.mock_provider import MockSpeechToTextProvider
@@ -16,6 +17,7 @@ from services.stt.model_pool import ModelSpec, WhisperModelPool
 from services.stt.scripted_provider import ScriptedSpeechToTextProvider
 from services.stt.stt_provider import PreloadableProvider, SpeechToTextProvider
 from services.stt.whisper_provider import WhisperSpeechToTextProvider
+from services.translation.claude_translator import ClaudeTranslationProvider
 from services.translation.mock_translator import MockTranslationProvider
 from services.translation.translator import TranslationProvider
 from services.tts.mock_provider import MockTextToSpeechProvider
@@ -63,6 +65,7 @@ class Providers:
 def build_providers(
     *,
     recognition: bool = True,
+    translation: bool = True,
     chunk_delay: float = 0.005,
     model: ModelSpec | None = None,
 ) -> Providers:
@@ -71,7 +74,7 @@ def build_providers(
     Speech recognition is wrapped so that typed input reaches the pipeline the
     same way speech does, instead of bypassing it.
     """
-    translator = MockTranslationProvider(chunk_delay=chunk_delay)
+    translator = _build_translator(translation, chunk_delay)
     tts = MockTextToSpeechProvider(chunk_delay=chunk_delay)
     if not recognition:
         return _replayed_providers(translator, tts, chunk_delay)
@@ -92,6 +95,23 @@ def build_providers(
         inbound_script=inbound_scripted,
         outbound_script=outbound_scripted,
     )
+
+
+def _build_translator(enabled: bool, chunk_delay: float) -> TranslationProvider:
+    """Claude when it is configured, the deterministic mock otherwise.
+
+    A missing key is not a failure: the application runs on the mock, which is
+    also what the tests use.
+    """
+    if not enabled:
+        return MockTranslationProvider(chunk_delay=chunk_delay)
+    if not credentials.is_configured():
+        logger.warning(
+            "%s is not set; translation falls back to the mock provider",
+            credentials.API_KEY_VARIABLE,
+        )
+        return MockTranslationProvider(chunk_delay=chunk_delay)
+    return ClaudeTranslationProvider()
 
 
 def _replayed_providers(

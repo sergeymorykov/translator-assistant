@@ -34,9 +34,12 @@ class Application:
         context_size: int = settings.CONVERSATION_CONTEXT_SIZE,
         audio: bool = True,
         recognition: bool = True,
+        translation: bool = True,
     ) -> None:
         self.bus = EventBus()
-        self.providers = providers or build_providers(recognition=recognition)
+        self.providers = providers or build_providers(
+            recognition=recognition, translation=translation
+        )
         self.audio: AudioStack | None = self._build_audio() if audio else None
         """None when running without sound hardware; typed input still works."""
         self.memory = ConversationMemory(self.bus, size=context_size)

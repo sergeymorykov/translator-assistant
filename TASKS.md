@@ -66,8 +66,13 @@
 
 ## Phase 4 — Translation
 
-- [ ] Claude streaming provider
-- [ ] Conversation context in the prompt
+- [x] Claude streaming provider
+- [x] Conversation context in the prompt
+- [x] Credentials from the environment, never from the repository
+- [x] Replies that are not translations are rejected, so degraded mode shows the original
+- [x] Falls back to the mock provider when no key is configured
+- [ ] Reduce translation latency — the configured endpoint adds ~3 s per call
+- [ ] Prompt caching once the style prompt exceeds the endpoint's cacheable minimum
 
 ## Phase 5 — Prompter
 

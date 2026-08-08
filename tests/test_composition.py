@@ -51,7 +51,8 @@ class Assembled:
 async def assembled() -> AsyncIterator[Assembled]:
     """A fully assembled application on instant mock providers."""
     app = Application(
-        providers=build_providers(recognition=False, chunk_delay=0.0), audio=False
+        providers=build_providers(recognition=False, translation=False, chunk_delay=0.0),
+        audio=False,
     )
     await app.bus.start()
     recorder = record_all(app.bus)
@@ -128,7 +129,8 @@ async def test_startup_events_reach_a_bridge_attached_first() -> None:
     from ui.event_bridge import EventBridge
 
     app = Application(
-        providers=build_providers(recognition=False, chunk_delay=0.0), audio=False
+        providers=build_providers(recognition=False, translation=False, chunk_delay=0.0),
+        audio=False,
     )
     bridge = EventBridge(app.bus)
     running: list[bool] = []

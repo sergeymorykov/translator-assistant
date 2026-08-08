@@ -35,6 +35,19 @@ PROMPTER_ENABLED_BY_DEFAULT = True
 # Conversation context
 CONVERSATION_CONTEXT_SIZE = 10
 
+# Translation. Model IDs follow the configured endpoint's naming, which may
+# differ from Anthropic's own (e.g. "claude-sonnet-4.6" vs "claude-sonnet-4-6").
+# Measured on the configured endpoint: sonnet translated all six probe phrases
+# correctly in both directions; haiku was repeatedly hijacked by the endpoint's
+# injected system prompt and answered as an assistant instead of translating.
+TRANSLATION_MODEL = "claude-sonnet-4.6"
+
+# One utterance is short; this only bounds a runaway reply.
+TRANSLATION_MAX_TOKENS = 512
+
+# Measured latency was 2.2-4.4 s, so the timeout has to sit well above it.
+TRANSLATION_TIMEOUT_S = 20.0
+
 # Speech recognition
 MIN_TRANSCRIPT_CONFIDENCE = 0.5
 

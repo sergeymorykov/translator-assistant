@@ -13,6 +13,7 @@ dependencies = [
     "soundcard>=0.4.3",
     "numpy>=1.26",
     "faster-whisper>=1.1",
+    "anthropic>=0.60",
 ]
 
 [project.optional-dependencies]

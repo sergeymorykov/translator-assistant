@@ -78,5 +78,5 @@ async def test_the_wrapper_warms_the_recognizer_up() -> None:
 
 
 async def test_preload_reaches_providers_through_the_application_set() -> None:
-    providers = build_providers(recognition=False, chunk_delay=0.0)
+    providers = build_providers(recognition=False, translation=False, chunk_delay=0.0)
     assert await providers.preload() is True

@@ -135,6 +135,37 @@ utterance has ended (`VAD_SILENCE_TO_END_MS`, 900 ms). Recognition itself takes
 0.28-0.62 s. The pause is deliberately generous: at 700 ms the segmenter split
 "computer science" across two utterances.
 
+## Translation
+
+Translation runs through an Anthropic-compatible endpoint. Configure it with a
+`.env` file in the project root (copy `.env.example`); the file is git-ignored
+and the key is never read from anywhere else.
+
+```
+TRANSLATOR_API_BASE_URL=https://api.anthropic.com
+TRANSLATOR_API_KEY=...
+```
+
+Without a key the application still runs — translation falls back to the
+deterministic mock provider, which is also what the tests use.
+
+The model is `TRANSLATION_MODEL` in `config/settings.py`. Note that a proxy
+endpoint may use its own model IDs (`claude-sonnet-4.6` rather than
+`claude-sonnet-4-6`) and may inject a system prompt of its own; a reply that
+answers as an assistant instead of translating is rejected, and the pipeline
+shows the recognized text unchanged rather than putting nonsense on screen.
+
+### Latency
+
+Measured against the configured endpoint: **2.2-4.4 s per translation, median
+3.0 s**, which puts end-to-end at roughly 3.6 s and above the two-second target.
+Most of that is the endpoint, not the model — it also adds ~4200 tokens of its
+own system prompt to every request, and buffers the stream, so streaming
+delivers the text in about three chunks rather than continuously.
+
+Nothing in the application caps this. A faster endpoint moves the number
+directly.
+
 ## Documents
 
 - `ARCHITECTURE.md` — architectural rules
