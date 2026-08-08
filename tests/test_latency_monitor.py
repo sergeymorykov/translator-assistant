@@ -10,6 +10,7 @@ import pytest
 from core.event_bus import EventBus
 from core.events.audio import SpeechEnded, SpeechStarted, UtteranceCaptured
 from core.events.base import PipelineId, new_correlation_id
+from core.events.prompter import PrompterPlaybackStarted
 from core.events.stt import TranscriptFinalized, TranscriptionStarted
 from core.events.system import (
     LatencyBudgetExceeded,
@@ -30,9 +31,14 @@ def at(offset_ms: float, base: float) -> float:
     return base + offset_ms / 1000.0
 
 
-def waiting_ms(completed_at_ms: float) -> float:
-    """How long the user waited after finishing the utterance."""
-    return completed_at_ms - SPEECH_END_MS
+def waited_ms(stt_ms: float = 100.0, translation_ms: float = 200.0) -> float:
+    """How long the user waited after finishing the utterance.
+
+    The wait ends when the result is on screen, not when the utterance is closed
+    off: a spoken prompt keeps its correlation alive for the seconds it is being
+    listened to, and that is not waiting.
+    """
+    return stt_ms + translation_ms
 
 
 async def run_utterance(
@@ -111,7 +117,7 @@ async def test_measures_every_stage(bus: EventBus) -> None:
     assert measured[PipelineStage.AUDIO_CAPTURE] == pytest.approx(20.0)
     assert measured[PipelineStage.STT] == pytest.approx(100.0)
     assert measured[PipelineStage.TRANSLATION] == pytest.approx(200.0)
-    assert measured[PipelineStage.END_TO_END] == pytest.approx(waiting_ms(400.0))
+    assert measured[PipelineStage.END_TO_END] == pytest.approx(waited_ms())
 
 
 async def test_stages_are_grouped_by_correlation_id(bus: EventBus) -> None:
@@ -129,8 +135,8 @@ async def test_stages_are_grouped_by_correlation_id(bus: EventBus) -> None:
         for e in listener.of(LatencyMeasured)
         if e.stage is PipelineStage.END_TO_END  # type: ignore[attr-defined]
     }
-    assert by_id[first] == pytest.approx(waiting_ms(300.0))
-    assert by_id[second] == pytest.approx(waiting_ms(900.0))
+    assert by_id[first] == pytest.approx(waited_ms(stt_ms=100.0))
+    assert by_id[second] == pytest.approx(waited_ms(stt_ms=500.0))
 
 
 async def test_budget_violation_names_the_slowest_stage(bus: EventBus) -> None:
@@ -145,7 +151,48 @@ async def test_budget_violation_names_the_slowest_stage(bus: EventBus) -> None:
     exceeded = listener.of(LatencyBudgetExceeded)
     assert len(exceeded) == 1
     assert exceeded[0].slowest_stage is PipelineStage.TRANSLATION  # type: ignore[attr-defined]
-    assert exceeded[0].total_ms == pytest.approx(waiting_ms(2500.0))  # type: ignore[attr-defined]
+    assert exceeded[0].total_ms == pytest.approx(  # type: ignore[attr-defined]
+        waited_ms(stt_ms=400.0, translation_ms=2000.0)
+    )
+
+
+async def test_listening_to_the_prompt_is_not_waiting_for_it(bus: EventBus) -> None:
+    """A four second prompt is four seconds of listening, not of latency.
+
+    The utterance stays open until the sound ends, so measuring to its close
+    would report every spoken prompt as a budget violation.
+    """
+    listener = record_all(bus)
+    monitor = LatencyMonitor(bus, budget_ms=2000.0)
+    monitor.start()
+    base = time.perf_counter()
+    cid = new_correlation_id()
+    common = {"correlation_id": cid, "pipeline": PipelineId.OUTBOUND}
+
+    outbound = PipelineId.OUTBOUND
+    bus.publish(SpeechEnded(**common, created_at=at(20, base), duration_ms=20.0))  # type: ignore[arg-type]
+    bus.publish(
+        TranslationCompleted(
+            correlation_id=cid,
+            pipeline=outbound,
+            created_at=at(500, base),
+            source_text="текст",
+            translated_text="text",
+            source_language=outbound.source_language,
+            target_language=outbound.target_language,
+        )
+    )
+    bus.publish(PrompterPlaybackStarted(**common, created_at=at(700, base), text="text"))  # type: ignore[arg-type]
+    # The phrase then plays for four seconds before the utterance is closed.
+    bus.publish(UtteranceCompleted(**common, created_at=at(4700, base)))  # type: ignore[arg-type]
+    await bus.drain()
+
+    measured = {
+        e.stage: e.elapsed_ms  # type: ignore[attr-defined]
+        for e in listener.of(LatencyMeasured)
+    }
+    assert measured[PipelineStage.END_TO_END] == pytest.approx(680.0)
+    assert not listener.of(LatencyBudgetExceeded)
 
 
 async def test_the_budget_measures_waiting_not_talking(bus: EventBus) -> None:

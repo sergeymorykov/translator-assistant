@@ -85,8 +85,11 @@
 - [x] Speed control in the interface, carried into the synthesis call
 - [x] The applied tempo is published, so the slider shows what will be heard
 - [x] A new tempo never interrupts the phrase already being heard
-- [ ] Karaoke highlighting — Piper reports phoneme alignments, so the timings
-      can come from the engine rather than being estimated
+- [x] Karaoke highlighting, on the clock of the audio rather than of synthesis
+- [x] Word timings from the online engine, which reports them exactly
+- [x] Playback ends when the sound does, not when synthesis does, so barge-in
+      works for the whole phrase and an interrupted one reports what was heard
+- [x] The latency budget measures waiting, not listening to the prompt
 - [ ] Measure the online engine the same way
 - [ ] Remember the tempo between sessions
 

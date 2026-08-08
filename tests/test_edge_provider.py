@@ -9,10 +9,11 @@ import pytest
 
 from config import settings
 from core.models.enums import Language
+from core.models.speech import WordMark
 from services.errors import ProviderError, ProviderUnavailableError
 from services.tts import EdgeTextToSpeechProvider, TextToSpeechProvider
 from tests.fake_mp3 import mp3_tone, split
-from tests.fake_tts import FakeVoiceStream
+from tests.fake_tts import FakeVoiceStream, word_boundary
 
 
 def _provider(
@@ -89,6 +90,78 @@ async def test_empty_text_opens_no_connection() -> None:
 
     assert frames == []
     assert not sessions
+
+
+# -- word timings ----------------------------------------------------------
+
+
+async def test_the_reported_words_become_marks() -> None:
+    """The service knows exactly when it says each word, so nothing is guessed."""
+    phrase = "one two three"
+    session = FakeVoiceStream(
+        parts=split(mp3_tone(0.5), 4),
+        boundaries=[
+            word_boundary("one", 0.0, 200.0),
+            word_boundary("two", 200.0, 150.0),
+            word_boundary("three", 350.0, 250.0),
+        ],
+    )
+    provider, _ = _provider(session)
+    marks: list[WordMark] = []
+
+    [f async for f in provider.synthesize(phrase, on_mark=marks.append)]
+
+    assert [mark.text_of(phrase) for mark in marks] == ["one", "two", "three"]
+    assert [mark.offset_ms for mark in marks] == [0.0, 200.0, 350.0]
+    assert [mark.index for mark in marks] == [0, 1, 2]
+
+
+async def test_a_repeated_word_advances_through_the_phrase() -> None:
+    phrase = "the cat and the dog"
+    session = FakeVoiceStream(
+        parts=split(mp3_tone(0.3), 3),
+        boundaries=[word_boundary("the", 0.0, 100.0), word_boundary("the", 300.0, 100.0)],
+    )
+    provider, _ = _provider(session)
+    marks: list[WordMark] = []
+
+    [f async for f in provider.synthesize(phrase, on_mark=marks.append)]
+
+    assert [(mark.start, mark.end) for mark in marks] == [(0, 3), (12, 15)]
+
+
+async def test_a_word_that_is_not_in_the_phrase_is_dropped() -> None:
+    """A mark that cannot be placed would highlight the wrong text."""
+    session = FakeVoiceStream(
+        parts=split(mp3_tone(0.3), 3),
+        boundaries=[word_boundary("elsewhere", 0.0, 100.0), word_boundary("two", 100.0, 100.0)],
+    )
+    provider, _ = _provider(session)
+    marks: list[WordMark] = []
+
+    [f async for f in provider.synthesize("one two", on_mark=marks.append)]
+
+    assert [mark.text_of("one two") for mark in marks] == ["two"]
+
+
+async def test_a_boundary_without_duration_is_dropped() -> None:
+    session = FakeVoiceStream(
+        parts=split(mp3_tone(0.3), 3), boundaries=[word_boundary("one", 0.0, 0.0)]
+    )
+    provider, _ = _provider(session)
+    marks: list[WordMark] = []
+
+    [f async for f in provider.synthesize("one two", on_mark=marks.append)]
+
+    assert not marks
+
+
+async def test_synthesis_works_without_anyone_asking_for_marks() -> None:
+    provider, _ = _provider()
+
+    frames = [frame async for frame in provider.synthesize("one two")]
+
+    assert frames
 
 
 # -- tempo -----------------------------------------------------------------

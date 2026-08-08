@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import cast
 
 from core.event_bus import EventBus
 from core.events.audio import SpeechStarted, UtteranceCaptured
@@ -14,6 +15,7 @@ from core.events.prompter import (
     PrompterPlaybackStarted,
     PrompterReplayRequested,
     SpeechAudioChunkReady,
+    SpeechSynthesisCompleted,
     StopPlaybackRequested,
 )
 from core.events.system import ServiceHealthChanged
@@ -71,6 +73,57 @@ async def test_remote_speech_interrupts_the_prompter(bus: EventBus) -> None:
     assert cancels[0].played_ms > 0, "the interrupted phrase must report what was heard"  # type: ignore[attr-defined]
     assert listener.count(PrompterPlaybackFinished) == 0
     assert listener.count(SpeechAudioChunkReady) < heard + 5, "synthesis must stop promptly"
+    assert not controller.is_playing
+    await controller.stop()
+    controller.detach()
+
+
+async def test_remote_speech_interrupts_a_phrase_already_synthesized(bus: EventBus) -> None:
+    """A voice faster than realtime finishes generating long before the sound.
+
+    Treating the end of synthesis as the end of playback left barge-in with
+    nothing to interrupt for most of every phrase, which on the local voice is
+    over three seconds of a four second prompt.
+    """
+    listener = record_all(bus)
+    controller = PipelineController(
+        bus,
+        inbound_stt=MockSpeechToTextProvider(Language.EN),
+        outbound_stt=MockSpeechToTextProvider(
+            Language.RU, transcripts=["длинная фраза для синтеза"]
+        ),
+        translator=MockTranslationProvider(),
+        # Instant synthesis: the whole phrase exists before a word is heard.
+        tts=MockTextToSpeechProvider(chunk_delay=0.0),
+    )
+    controller.attach()
+    await controller.start()
+
+    bus.publish(
+        UtteranceCaptured(
+            correlation_id=new_correlation_id(),
+            pipeline=PipelineId.OUTBOUND,
+            frame=make_frame(),
+        )
+    )
+    while listener.count(SpeechSynthesisCompleted) < 1:
+        await asyncio.sleep(0.005)
+        await bus.drain()
+    synthesized = cast(SpeechSynthesisCompleted, listener.of(SpeechSynthesisCompleted)[0])
+
+    audible_after_synthesis = controller.is_playing
+    bus.publish(SpeechStarted(correlation_id=new_correlation_id(), pipeline=PipelineId.INBOUND))
+    await bus.drain()
+
+    assert audible_after_synthesis, "the phrase must still count as being heard"
+
+    cancels = cast(list[PlaybackCancelled], listener.of(PlaybackCancelled))
+    assert len(cancels) == 1
+    assert cancels[0].reason is PlaybackStopReason.BARGE_IN
+    assert cancels[0].played_ms < synthesized.duration_ms / 2, (
+        "the report must state what was heard, not what was generated"
+    )
+    assert listener.count(PrompterPlaybackFinished) == 0
     assert not controller.is_playing
     await controller.stop()
     controller.detach()

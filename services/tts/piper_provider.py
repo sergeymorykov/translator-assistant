@@ -24,7 +24,9 @@ from core.models.health import ServiceKind
 from services.errors import ProviderError, ProviderUnavailableError
 from services.thread_stream import Emit, stream_from_thread
 from services.tts.framing import PcmStream, to_mono_pcm
+from services.tts.tts_provider import MarkSink
 from services.tts.voice_pool import PiperVoicePool
+from services.tts.word_marks import lay_out
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +62,9 @@ class PiperTextToSpeechProvider:
             return False
         return True
 
-    async def synthesize(self, text: str, *, speed: float = 1.0) -> AsyncIterator[AudioFrame]:
+    async def synthesize(
+        self, text: str, *, speed: float = 1.0, on_mark: MarkSink | None = None
+    ) -> AsyncIterator[AudioFrame]:
         """Stream playback blocks while the voice is still generating."""
         self._guard()
         if speed <= 0:
@@ -68,6 +72,7 @@ class PiperTextToSpeechProvider:
         if not text.strip():
             return
         stream: PcmStream | None = None
+        spoken_ms = 0.0
         chunks = stream_from_thread(
             lambda emit: self._produce(text, speed, emit), name="piper:synthesize"
         )
@@ -75,10 +80,13 @@ class PiperTextToSpeechProvider:
             if stream is None:
                 stream = self._open(chunk)
             for frame in stream.feed(_pcm_of(chunk)):
+                spoken_ms += frame.duration_ms
                 yield frame
         if stream is not None:
             for frame in stream.flush():
+                spoken_ms += frame.duration_ms
                 yield frame
+        self._mark_words(text, spoken_ms, on_mark)
 
     async def aclose(self) -> None:
         """Stop accepting work. The voice itself belongs to the pool."""
@@ -97,6 +105,24 @@ class PiperTextToSpeechProvider:
             target_rate=self._sample_rate,
             chunk_ms=self._chunk_ms,
         )
+
+    def _mark_words(self, text: str, spoken_ms: float, on_mark: MarkSink | None) -> None:
+        """Place the words once the phrase has been measured.
+
+        The voice reports phoneme alignments, not word ones, and espeak merges
+        neighbouring short words into a single phonetic group - so the groups do
+        not line up with the words of the text and cannot be used. The measured
+        duration shared out by word length drifts slightly instead of landing on
+        the wrong word, which is the failure that matters to a reader.
+
+        Nothing is emitted until synthesis ends, because the total is what the
+        layout needs; the voice is fast enough that this costs a fraction of a
+        second at the start of the phrase.
+        """
+        if on_mark is None or spoken_ms <= 0:
+            return
+        for mark in lay_out(text, spoken_ms):
+            on_mark(mark)
 
     def _produce(self, text: str, speed: float, emit: Emit) -> None:
         """Run Piper and hand each sentence to the loop. Runs in a thread."""

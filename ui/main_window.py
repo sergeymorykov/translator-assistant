@@ -143,6 +143,7 @@ class MainWindow(QMainWindow):
         bridge.playback_cancelled.connect(self._prompter.show_cancelled)
         bridge.prompter_enabled_changed.connect(self._prompter.set_prompter_enabled)
         bridge.prompter_speed_changed.connect(self._prompter.set_speed)
+        bridge.word_spoken.connect(self._prompter.highlight_word)
         bridge.turn_recorded.connect(self._conversation.add_turn)
         bridge.conversation_cleared.connect(self._on_conversation_cleared)
         bridge.session_running.connect(self._set_running)

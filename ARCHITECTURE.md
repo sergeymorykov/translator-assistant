@@ -85,11 +85,35 @@ not before: measured here, a two sentence prompt started playing after 145 ms of
 inside the budget because the whole phrase costs a quarter of a second, but it
 is a property of the engine, not a guarantee of the architecture.
 
+## The highlight runs on the clock of the audio
+
+The word being pronounced is highlighted so the user can read along.
+
+Synthesis finishes long before the phrase is heard, so word timings cannot be
+announced as they are produced. `pipeline/karaoke.py` holds them and releases
+each one against a clock started by the first block of audio.
+
+The scheduler therefore outlives the synthesis task that fed it. Synthesis
+ending is not the phrase ending; only a barge-in, a stop or the next phrase ends
+it.
+
+Timings come from the engine when the engine measures words, and from the
+measured duration of the phrase shared out by word length when it does not. A
+highlight that drifts is a worse reading aid than an exact one; a highlight on
+the wrong word is not a reading aid at all.
+
 ## Barge-in is mandatory
 
 If the remote participant starts speaking while the prompter is playing, playback stops immediately.
 
 Barge-in is a required behaviour, not a future improvement.
+
+Playing is measured in real time, not in blocks generated. The local voice
+produces four seconds of audio in a quarter of a second, so treating the end of
+synthesis as the end of playback leaves barge-in with nothing to interrupt for
+most of every phrase. `pipeline/playback_clock.py` is the one answer to "is the
+prompter still speaking", and it is also what an interrupted phrase reports:
+what the user heard, not what the voice managed to generate.
 
 ## The prompter must not hear itself
 
@@ -158,3 +182,8 @@ It never kills the bus worker and never affects other subscribers.
 Every event carries `correlation_id` and `created_at` based on `time.perf_counter()`.
 
 `LatencyMonitor` measures every stage and the end to end time, and reports budget violations.
+
+End to end is the wait, which ends when the user has the result: the translation
+on screen and, when the prompter speaks, the voice starting. An utterance stays
+open for the seconds its prompt is being listened to, and counting that as
+latency would report every spoken prompt as a violation.

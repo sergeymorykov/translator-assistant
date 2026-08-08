@@ -46,6 +46,13 @@ _STAGE_START: dict[type[Event], PipelineStage] = {
     PrompterPlaybackStarted: PipelineStage.PLAYBACK,
 }
 
+_RESULT_READY = (TranslationCompleted, TranslationSkipped, PrompterPlaybackStarted)
+"""Events that mean the user has what they were waiting for.
+
+They arrive in this order, each replacing the previous one: the text appears,
+and when the prompter speaks, the voice starting is the last thing waited for.
+"""
+
 _STAGE_END: dict[type[Event], PipelineStage] = {
     UtteranceCaptured: PipelineStage.AUDIO_CAPTURE,
     TranscriptFinalized: PipelineStage.STT,
@@ -65,6 +72,7 @@ class _Track:
     first_seen: float
     last_seen: float
     speech_ended: float | None = None
+    result_ready: float | None = None
     started: dict[PipelineStage, float] = field(default_factory=dict)
     samples: list[LatencySample] = field(default_factory=list)
 
@@ -77,6 +85,16 @@ class _Track:
         a violation no matter how fast the processing was.
         """
         return self.speech_ended if self.speech_ended is not None else self.first_seen
+
+    def waiting_ended(self, completed_at: float) -> float:
+        """When the user stopped waiting, which is not when the phrase ended.
+
+        The wait is over once the translation is on screen and, for the prompter,
+        once the voice has begun. Listening to the rest of a four second phrase
+        is not waiting for it, and measuring to the last block would report every
+        spoken prompt as a budget violation.
+        """
+        return self.result_ready if self.result_ready is not None else completed_at
 
 
 class LatencyMonitor:
@@ -125,6 +143,8 @@ class LatencyMonitor:
         track = self._touch(event)
         if isinstance(event, SpeechEnded):
             track.speech_ended = event.created_at
+        if isinstance(event, _RESULT_READY):
+            track.result_ready = event.created_at
         stage = _STAGE_START.get(type(event))
         if stage is not None:
             track.started.setdefault(stage, event.created_at)
@@ -177,7 +197,7 @@ class LatencyMonitor:
         a burst of noise that recognition discarded says nothing about speed,
         and warning about it would train the user to ignore the indicator.
         """
-        total_ms = (event.created_at - track.waiting_started) * 1000.0
+        total_ms = (track.waiting_ended(event.created_at) - track.waiting_started) * 1000.0
         self._bus.publish(
             LatencyMeasured(
                 correlation_id=event.correlation_id,

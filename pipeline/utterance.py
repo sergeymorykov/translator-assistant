@@ -7,20 +7,12 @@ this module stays about one utterance travelling through one pipeline.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID
 
 from core.event_bus import EventBus
 from core.events.audio import UtteranceCaptured
 from core.events.base import PipelineId
-from core.events.prompter import (
-    PrompterPlaybackFinished,
-    PrompterPlaybackStarted,
-    SpeechAudioChunkReady,
-    SpeechSynthesisCompleted,
-    SpeechSynthesisStarted,
-)
 from core.events.stt import TranscriptFinalized, TranscriptionStarted, TranscriptPartial
 from core.events.translation import (
     TranslationCompleted,
@@ -32,10 +24,12 @@ from core.models.conversation import ConversationWindow
 from core.models.health import ServiceKind
 from pipeline.degradation import DegradationPolicy
 from pipeline.failure_reporter import FailureReporter
+from pipeline.playback_clock import PlaybackClock
+from pipeline.synthesis import SpeechStage
 from services.errors import ProviderError
 from services.stt.stt_provider import SpeechToTextProvider
 from services.translation.translator import TranslationProvider
-from services.tts.tts_provider import TextToSpeechProvider
+from services.tts.tts_provider import MarkSink, TextToSpeechProvider
 
 logger = logging.getLogger(__name__)
 
@@ -63,10 +57,10 @@ class UtteranceProcessor:
         self._bus = bus
         self._stt = stt
         self._translator = translator
-        self._tts = tts
         self._degradation = degradation
         self._degrade = FailureReporter(bus, degradation).report
         """Every stage degrades the same way, so it is the reporter's own method."""
+        self._speech = SpeechStage(bus, tts=tts, degradation=degradation)
 
     async def recognize(self, event: UtteranceCaptured) -> Recognized | None:
         """Stream recognition. Returns ``None`` when nothing usable came out."""
@@ -215,80 +209,20 @@ class UtteranceProcessor:
         *,
         correlation_id: UUID,
         pipeline: PipelineId,
-        on_chunk: Callable[[float], None] | None = None,
+        clock: PlaybackClock | None = None,
+        on_mark: MarkSink | None = None,
         speed: float = 1.0,
     ) -> bool:
-        """Synthesize and stream the prompt into the headphones.
-
-        Playback is announced on the first chunk, never after the whole phrase.
-        ``on_chunk`` reports progress so an interrupted phrase stays measurable.
-        Returns False when synthesis was unavailable.
-        """
-        if self._tts is None:
-            return False
-        self._bus.publish(
-            SpeechSynthesisStarted(correlation_id=correlation_id, pipeline=pipeline, text=text)
-        )
-        try:
-            played_ms, chunks = await self._stream_speech(
-                text, correlation_id, pipeline, on_chunk, speed
-            )
-        except ProviderError as error:
-            self._degrade(
-                ServiceKind.TTS, error, correlation_id=correlation_id, pipeline=pipeline
-            )
-            return False
-        self._degradation.on_success(ServiceKind.TTS)
-        self._announce_spoken(correlation_id, pipeline, played_ms, chunks)
-        return True
-
-    def _announce_spoken(
-        self, correlation_id: UUID, pipeline: PipelineId, played_ms: float, chunks: int
-    ) -> None:
-        """Report a phrase that was spoken in full, rather than interrupted."""
-        self._bus.publish(
-            SpeechSynthesisCompleted(
-                correlation_id=correlation_id,
-                pipeline=pipeline,
-                duration_ms=played_ms,
-                chunk_count=chunks,
-            )
-        )
-        self._bus.publish(
-            PrompterPlaybackFinished(
-                correlation_id=correlation_id, pipeline=pipeline, played_ms=played_ms
-            )
+        """Speak the prompt. False when synthesis was unavailable."""
+        return await self._speech.speak(
+            text,
+            correlation_id=correlation_id,
+            pipeline=pipeline,
+            clock=clock,
+            on_mark=on_mark,
+            speed=speed,
         )
 
-    async def _stream_speech(
-        self,
-        text: str,
-        correlation_id: UUID,
-        pipeline: PipelineId,
-        on_chunk: Callable[[float], None] | None,
-        speed: float,
-    ) -> tuple[float, int]:
-        """Publish audio chunks as they are generated, announcing the first one."""
-        assert self._tts is not None
-        played_ms = 0.0
-        chunks = 0
-        async for frame in self._tts.synthesize(text, speed=speed):
-            if chunks == 0:
-                self._bus.publish(
-                    PrompterPlaybackStarted(
-                        correlation_id=correlation_id, pipeline=pipeline, text=text
-                    )
-                )
-            chunks += 1
-            played_ms += frame.duration_ms
-            if on_chunk is not None:
-                on_chunk(frame.duration_ms)
-            self._bus.publish(
-                SpeechAudioChunkReady(
-                    correlation_id=correlation_id, pipeline=pipeline, frame=frame
-                )
-            )
-        return played_ms, chunks
 
 def _require_pipeline(pipeline: PipelineId | None) -> PipelineId:
     """Utterances always belong to a pipeline."""

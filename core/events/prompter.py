@@ -15,6 +15,7 @@ from typing import Literal
 
 from core.events.base import AudioDeviceRole, Event, PlaybackStopReason
 from core.models.audio import AudioFrame
+from core.models.speech import WordMark
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -72,6 +73,17 @@ class PrompterPlaybackStarted(Event):
     """The first chunk reached the headphones."""
 
     text: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PrompterWordSpoken(Event):
+    """The word the prompter is pronouncing at this moment.
+
+    Published on the clock of the audio, not of synthesis, which finishes long
+    before the phrase is heard.
+    """
+
+    word: WordMark
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

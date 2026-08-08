@@ -82,3 +82,11 @@ QListWidget {
     font-size: 13px;
 }
 """
+
+SPOKEN_WORD_STYLE: Final = "background-color: #ffd54a; color: #1a1a1a; border-radius: 3px;"
+"""Highlight of the word the prompter is pronouncing.
+
+Not part of the stylesheet above: the highlight lives inside the rich text of a
+label, and a Qt stylesheet does not reach in there. Both colours are stated
+explicitly so the pair stays readable on a light and a dark theme alike.
+"""

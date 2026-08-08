@@ -18,11 +18,17 @@ from config import settings
 from core.models.audio import AudioFrame
 from core.models.enums import Language
 from core.models.health import ServiceKind
+from core.models.speech import WordMark
 from services.errors import ProviderError, ProviderUnavailableError
 from services.tts.mp3_stream import Mp3Stream
+from services.tts.tts_provider import MarkSink
+from services.tts.word_marks import locate
 
 VoiceStreamFactory = Callable[[str, str, str], Any]
 """``(text, voice, rate) -> object with an async ``stream()``.``"""
+
+_TICKS_PER_MS = 10_000.0
+"""The service counts in 100 ns ticks."""
 
 
 class EdgeTextToSpeechProvider:
@@ -54,7 +60,9 @@ class EdgeTextToSpeechProvider:
         """The voice this instance speaks with."""
         return self._voice
 
-    async def synthesize(self, text: str, *, speed: float = 1.0) -> AsyncIterator[AudioFrame]:
+    async def synthesize(
+        self, text: str, *, speed: float = 1.0, on_mark: MarkSink | None = None
+    ) -> AsyncIterator[AudioFrame]:
         """Stream playback blocks as the service produces them."""
         self._guard()
         if speed <= 0:
@@ -63,7 +71,8 @@ class EdgeTextToSpeechProvider:
             return
         session = self._acquire()(text, self._voice, _rate(speed))
         decoder = Mp3Stream(target_rate=self._sample_rate, chunk_ms=self._chunk_ms)
-        async for data in self._audio(session):
+        marks = _WordMarks(text, on_mark)
+        async for data in self._audio(session, marks):
             for frame in decoder.feed(data):
                 yield frame
         for frame in decoder.flush():
@@ -97,16 +106,58 @@ class EdgeTextToSpeechProvider:
         self._factory = lambda text, voice, rate: Communicate(text, voice, rate=rate)
         return self._factory
 
-    async def _audio(self, session: Any) -> AsyncIterator[bytes]:
-        """The audio parts of the reply; the rest is timing metadata."""
+    async def _audio(self, session: Any, marks: _WordMarks) -> AsyncIterator[bytes]:
+        """The audio parts of the reply; the rest is the word timings."""
         try:
             async for item in session.stream():
                 if item.get("type") == "audio" and item.get("data"):
                     yield bytes(item["data"])
+                elif item.get("type") == "WordBoundary":
+                    marks.take(item)
         except ProviderError:
             raise
         except Exception as error:
             raise ProviderError(ServiceKind.TTS, f"synthesis failed: {error}") from error
+
+
+class _WordMarks:
+    """Turns the service's word boundaries into marks on our own text.
+
+    The service reports which word it is speaking and when, but not where that
+    word sits in the phrase; the search moves forward so that a repeated word
+    resolves to the occurrence being spoken rather than the first one.
+
+    Boundaries arrive ahead of the audio they describe, which is exactly what
+    the highlighting needs, so they are passed on as they come.
+    """
+
+    __slots__ = ("_cursor", "_index", "_phrase", "_sink")
+
+    def __init__(self, phrase: str, sink: MarkSink | None) -> None:
+        self._phrase = phrase
+        self._sink = sink
+        self._cursor = 0
+        self._index = 0
+
+    def take(self, boundary: dict[str, Any]) -> None:
+        """Record one boundary, ignoring a word we cannot place in the text."""
+        if self._sink is None:
+            return
+        span = locate(self._phrase, str(boundary.get("text", "")), after=self._cursor)
+        duration_ms = float(boundary.get("duration", 0)) / _TICKS_PER_MS
+        if span is None or duration_ms <= 0:
+            return
+        self._cursor = span[1]
+        self._sink(
+            WordMark(
+                index=self._index,
+                start=span[0],
+                end=span[1],
+                offset_ms=float(boundary.get("offset", 0)) / _TICKS_PER_MS,
+                duration_ms=duration_ms,
+            )
+        )
+        self._index += 1
 
 
 def _rate(speed: float) -> str:

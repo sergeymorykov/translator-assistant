@@ -206,6 +206,32 @@ never interrupts a phrase the user is already listening to. The value is clamped
 before it reaches a voice, and the interface shows the tempo that was applied
 rather than the one that was asked for.
 
+### Karaoke
+
+The word being pronounced is highlighted in the prompt, so the user can follow
+the voice while reading it out loud.
+
+Edge reports word timings itself and they are used as they arrive. Piper does
+not: it reports phoneme alignments, and espeak merges neighbouring short words
+into one phonetic group, so a phrase of ten words comes back as nine groups and
+everything after the merge would highlight the wrong word. Its words are instead
+spread over the duration it actually produced, in proportion to their length.
+
+Measured through the application on an eleven word prompt: every word announced
+within 6 ms of its place in the audio. That is the schedule against the audio
+timeline; the delay of the sound card itself is not included.
+
+### When a phrase is over
+
+The prompter is audible for as long as the sound lasts, not for as long as the
+voice takes to generate it — the local engine produces a four second phrase in a
+quarter of a second. Barge-in, the replay, the interrupted-phrase report and the
+highlight all read the same clock (`pipeline/playback_clock.py`).
+
+Measured with Piper: a 4.7 s prompt interrupted 1.5 s in reports 1.51 s heard,
+and the latency figure stays at the moment the voice began rather than swallowing
+the seconds spent listening.
+
 ### Latency
 
 Measured here on the CPU with `en_US-lessac-medium`, driving the whole

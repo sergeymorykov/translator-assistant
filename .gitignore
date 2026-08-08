@@ -7,8 +7,9 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 logs/
-# Voice models are downloaded on first run, not committed.
-models/
+# Voice models are downloaded on first run, not committed. Anchored to the root:
+# an unanchored "models/" also matches core/models/, which is source code.
+/models/
 .venv/
 venv/
 *.egg-info/

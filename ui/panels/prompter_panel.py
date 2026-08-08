@@ -7,6 +7,8 @@ sends audio to the meeting.
 
 from __future__ import annotations
 
+from html import escape
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -18,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.theme import SPOKEN_WORD_STYLE
 from ui.widgets.confidence_bar import ConfidenceBar
 from ui.widgets.speed_control import SpeedControl
 
@@ -34,6 +37,8 @@ class PrompterPanel(QGroupBox):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("Подсказка для вас", parent)
+        self._phrase = ""
+        """The plain text on screen, kept so a word can be marked inside it."""
         self._prompt = QLabel("—")
         self._prompt.setObjectName("primaryText")
         self._prompt.setWordWrap(True)
@@ -88,25 +93,51 @@ class PrompterPanel(QGroupBox):
 
     def show_prompt(self, text: str) -> None:
         """Display the finished English phrase."""
-        self._prompt.setText(text or "—")
+        self._render(text)
 
     def show_streaming_prompt(self, text: str) -> None:
         """Display the phrase while the translator is still writing it."""
-        self._prompt.setText(f"{text}…" if text else "—")
+        self._render(f"{text}…" if text else "")
 
     def show_playing(self, text: str) -> None:
         """The prompt is being pronounced right now."""
-        self._prompt.setText(text)
+        self._render(text)
         self._playback.setText("звучит…")
+
+    def highlight_word(self, start: int, end: int) -> None:
+        """Mark the word being pronounced, so the user can read along."""
+        self._render(self._phrase, highlight=(start, end))
 
     def show_finished(self, played_ms: float) -> None:
         """Playback ended normally."""
+        self._render(self._phrase)
         self._playback.setText(f"{_IDLE} ({played_ms / 1000:.1f} с)")
 
     def show_cancelled(self, reason: str, played_ms: float) -> None:
         """Playback was interrupted; barge-in is the usual reason."""
+        self._render(self._phrase)
         wording = "прервано собеседником" if reason == "barge_in" else f"остановлено ({reason})"
         self._playback.setText(f"{wording}, {played_ms / 1000:.1f} с")
+
+    def _render(self, phrase: str, *, highlight: tuple[int, int] | None = None) -> None:
+        """Draw the phrase, optionally with one word marked.
+
+        The label is given rich text, so the phrase is escaped: a translation is
+        model output and may contain characters that would otherwise be markup.
+        """
+        self._phrase = phrase
+        if not phrase:
+            self._prompt.setText("—")
+            return
+        if highlight is None or not 0 <= highlight[0] < highlight[1] <= len(phrase):
+            self._prompt.setText(escape(phrase))
+            return
+        start, end = highlight
+        self._prompt.setText(
+            f"{escape(phrase[:start])}"
+            f'<span style="{SPOKEN_WORD_STYLE}">{escape(phrase[start:end])}</span>'
+            f"{escape(phrase[end:])}"
+        )
 
     def set_speed(self, speed: float) -> None:
         """Show the tempo the prompter settled on, which may be clamped."""
@@ -128,7 +159,7 @@ class PrompterPanel(QGroupBox):
 
     def clear(self) -> None:
         """Reset the panel for a new conversation."""
-        self._prompt.setText("—")
+        self._render("")
         self._heard.setText("")
         self._confidence.clear()
         self._playback.setText(_IDLE)

@@ -12,6 +12,7 @@ import pytest
 from config import settings
 from core.models.audio import AudioFrame
 from core.models.enums import Language
+from core.models.speech import WordMark
 from services.errors import ProviderError, ProviderUnavailableError
 from services.tts import PiperTextToSpeechProvider, TextToSpeechProvider
 from tests.fake_tts import PIPER_RATE, FakeAudioChunk, FakePool, FakeVoice, tone_pcm
@@ -89,6 +90,41 @@ async def test_empty_text_produces_no_audio() -> None:
 
     assert frames == []
     assert not voice.calls, "the voice must not be woken up for nothing"
+
+
+# -- word timings ----------------------------------------------------------
+
+
+async def test_the_words_are_placed_over_the_measured_audio() -> None:
+    """The voice reports phoneme groups that do not line up with the words, so
+    the marks come from the duration it actually produced."""
+    phrase = "one two three"
+    provider = _provider(FakeVoice([FakeAudioChunk(tone_pcm(PIPER_RATE))]))
+    marks: list[WordMark] = []
+
+    frames = [f async for f in provider.synthesize(phrase, on_mark=marks.append)]
+
+    audio_ms = sum(frame.duration_ms for frame in frames)
+    assert [mark.text_of(phrase) for mark in marks] == ["one", "two", "three"]
+    assert marks[0].offset_ms == pytest.approx(0.0)
+    assert marks[-1].end_ms == pytest.approx(audio_ms)
+
+
+async def test_no_marks_are_offered_for_silence() -> None:
+    provider = _provider(FakeVoice([]))
+    marks: list[WordMark] = []
+
+    [f async for f in provider.synthesize("one two", on_mark=marks.append)]
+
+    assert not marks
+
+
+async def test_synthesis_works_without_anyone_asking_for_marks() -> None:
+    provider = _provider()
+
+    frames = [frame async for frame in provider.synthesize("one two")]
+
+    assert frames
 
 
 # -- tempo -----------------------------------------------------------------

@@ -26,6 +26,8 @@ from core.events.prompter import (
 from core.logging_setup import log_context
 from core.models.enums import PlaybackStopReason
 from pipeline.barge_in import BargeInPolicy
+from pipeline.karaoke import KaraokeScheduler
+from pipeline.playback_clock import PlaybackClock
 from pipeline.utterance import UtteranceProcessor
 
 logger = logging.getLogger(__name__)
@@ -41,9 +43,10 @@ class PrompterSession:
         self._enabled = enabled
         self._speed = clamp_speed(speed)
         self._barge_in = BargeInPolicy()
+        self._karaoke = KaraokeScheduler(bus)
         self._task: asyncio.Task[bool] | None = None
         self._stop_reason = PlaybackStopReason.USER
-        self._played_ms = 0.0
+        self._clock = PlaybackClock()
         self._last_prompt: tuple[UUID, str] | None = None
 
     # -- state -------------------------------------------------------------
@@ -83,14 +86,18 @@ class PrompterSession:
     ) -> None:
         """Speak the phrase, cancellable at any moment."""
         self._stop_reason = PlaybackStopReason.USER
-        self._played_ms = 0.0
         self._barge_in.playback_started()
+        self._karaoke.begin(correlation_id)
+        # The clock starts on the first block of audio, which is both when the
+        # sound begins and what every word offset is measured from.
+        self._clock = PlaybackClock(on_start=self._karaoke.playback_started)
         task = asyncio.create_task(
             processor.speak(
                 text,
                 correlation_id=correlation_id,
                 pipeline=PipelineId.OUTBOUND,
-                on_chunk=self._count_played,
+                clock=self._clock,
+                on_mark=self._karaoke.take,
                 speed=self._speed,
             ),
             name="prompter:speak",
@@ -124,6 +131,7 @@ class PrompterSession:
 
     async def cancel(self, reason: PlaybackStopReason) -> bool:
         """Interrupt the current phrase. True when something was playing."""
+        self._karaoke.cancel()
         task = self._task
         if task is None or task.done():
             return False
@@ -183,16 +191,14 @@ class PrompterSession:
 
     # -- internals ---------------------------------------------------------
 
-    def _count_played(self, chunk_ms: float) -> None:
-        self._played_ms += chunk_ms
-
     def _publish_cancelled(self, correlation_id: UUID) -> None:
+        """Report what the user heard, not what the voice managed to generate."""
         self._bus.publish(
             PlaybackCancelled(
                 correlation_id=correlation_id,
                 pipeline=PipelineId.OUTBOUND,
                 reason=self._stop_reason,
-                played_ms=self._played_ms,
+                played_ms=self._clock.heard_ms,
             )
         )
 

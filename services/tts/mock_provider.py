@@ -17,6 +17,8 @@ from core.models.audio import AudioFrame, SampleFormat
 from core.models.enums import Language
 from core.models.health import ServiceKind
 from services.errors import ProviderUnavailableError
+from services.tts.tts_provider import MarkSink
+from services.tts.word_marks import lay_out
 
 _MS_PER_CHARACTER = 60.0
 _MIN_DURATION_MS = 120.0
@@ -53,13 +55,20 @@ class MockTextToSpeechProvider:
         """Simulate the voice model going down or recovering."""
         self._available = available
 
-    async def synthesize(self, text: str, *, speed: float = 1.0) -> AsyncIterator[AudioFrame]:
+    async def synthesize(
+        self, text: str, *, speed: float = 1.0, on_mark: MarkSink | None = None
+    ) -> AsyncIterator[AudioFrame]:
         """Stream fixed size audio chunks while "generating"."""
         self._guard()
         if speed <= 0:
             raise ValueError("speed must be positive")
         self.last_speed = speed
         total_frames = self._frame_count(text, speed)
+        if on_mark is not None:
+            # The tone carries no speech, but the marks let the highlighting be
+            # exercised without a real voice installed.
+            for mark in lay_out(text, total_frames * 1000.0 / self._sample_rate):
+                on_mark(mark)
         chunk_frames = max(1, int(self._sample_rate * _CHUNK_MS / 1000))
         for start in range(0, total_frames, chunk_frames):
             if self._chunk_delay:

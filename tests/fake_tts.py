@@ -84,12 +84,23 @@ class FakeVoiceStream:
     error: Exception | None = None
     started: list[str] = field(default_factory=list)
 
+    boundaries: list[dict[str, Any]] = field(default_factory=list)
+    """Word timings the service interleaves with the audio, in 100 ns ticks."""
+
     async def stream(self) -> AsyncIterator[dict[str, Any]]:
         self.started.append(self.rate)
+        for boundary in self.boundaries or [{"offset": 0, "duration": 0, "text": "word"}]:
+            yield {"type": "WordBoundary", **boundary}
         for part in self.parts:
-            # The service interleaves timing metadata with the audio; the
-            # provider has to ignore everything that is not audio.
-            yield {"type": "WordBoundary", "offset": 0, "text": "word"}
             yield {"type": "audio", "data": part}
         if self.error is not None:
             raise self.error
+
+
+def word_boundary(text: str, offset_ms: float, duration_ms: float) -> dict[str, Any]:
+    """One timing in the units the service actually reports."""
+    return {
+        "text": text,
+        "offset": int(offset_ms * 10_000),
+        "duration": int(duration_ms * 10_000),
+    }

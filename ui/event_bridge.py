@@ -24,6 +24,7 @@ from core.events.prompter import (
     PrompterPlaybackFinished,
     PrompterPlaybackStarted,
     PrompterSpeedChanged,
+    PrompterWordSpoken,
 )
 from core.events.stt import TranscriptFinalized, TranscriptPartial
 from core.events.system import (
@@ -71,6 +72,8 @@ class EventBridge(QObject):
     prompter_enabled_changed = Signal(bool, str)
     prompter_speed_changed = Signal(float)
     """The tempo actually in force, which may be clamped from what was asked."""
+    word_spoken = Signal(int, int)
+    """Character range of the word being pronounced right now."""
 
     # Conversation log.
     turn_recorded = Signal(object)
@@ -128,6 +131,7 @@ class EventBridge(QObject):
             subscribe(PlaybackCancelled, self._on_playback_cancelled, policy=_KEEP_ALL),
             subscribe(PrompterEnabledChanged, self._on_prompter_enabled, policy=_KEEP_ALL),
             subscribe(PrompterSpeedChanged, self._on_prompter_speed, policy=_KEEP_ALL),
+            subscribe(PrompterWordSpoken, self._on_word_spoken, policy=_KEEP_ALL),
         ]
 
     def _attach_status(self) -> list[Subscription]:
@@ -197,6 +201,9 @@ class EventBridge(QObject):
 
     async def _on_prompter_speed(self, event: PrompterSpeedChanged) -> None:
         self.prompter_speed_changed.emit(event.speed)
+
+    async def _on_word_spoken(self, event: PrompterWordSpoken) -> None:
+        self.word_spoken.emit(event.word.start, event.word.end)
 
     async def _on_session_started(self, event: SessionStarted) -> None:
         self.session_running.emit(True)
