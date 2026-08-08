@@ -13,6 +13,7 @@ import logging
 from dataclasses import dataclass
 from types import TracebackType
 
+from app.audio_stack import AudioStack
 from config import settings
 from core.event_bus import EventBus
 from core.models.enums import Language
@@ -59,9 +60,12 @@ class Application:
         *,
         providers: MockProviders | None = None,
         context_size: int = settings.CONVERSATION_CONTEXT_SIZE,
+        audio: bool = True,
     ) -> None:
         self.bus = EventBus()
         self.providers = providers or MockProviders.create()
+        self.audio: AudioStack | None = self._build_audio() if audio else None
+        """None when running without sound hardware; typed input still works."""
         self.memory = ConversationMemory(self.bus, size=context_size)
         self.latency = LatencyMonitor(self.bus)
         self.scripted_input = ScriptedInput(
@@ -77,6 +81,16 @@ class Application:
             tts=self.providers.tts,
         )
 
+    def _build_audio(self) -> AudioStack | None:
+        """Audio is optional: without it the typed input still drives everything."""
+        try:
+            from audio.soundcard_backend import SoundcardBackend
+
+            return AudioStack(self.bus, SoundcardBackend())
+        except Exception:
+            logger.warning("Audio backend unavailable; continuing without it", exc_info=True)
+            return None
+
     async def start(self) -> None:
         """Start the bus, the services and both pipelines."""
         await self.bus.start()
@@ -85,10 +99,14 @@ class Application:
         self.scripted_input.start()
         self.controller.attach()
         await self.controller.start()
+        if self.audio is not None:
+            self.audio.start()
         logger.info("%s %s started", settings.PROJECT_NAME, settings.VERSION)
 
     async def stop(self) -> None:
         """Stop everything in reverse order and release the providers."""
+        if self.audio is not None:
+            self.audio.stop()
         await self.controller.stop()
         self.controller.detach()
         self.scripted_input.stop()

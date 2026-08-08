@@ -49,7 +49,7 @@ class Assembled:
 @pytest.fixture
 async def assembled() -> AsyncIterator[Assembled]:
     """A fully assembled application on instant mock providers."""
-    app = Application(providers=MockProviders.create(chunk_delay=0.0))
+    app = Application(providers=MockProviders.create(chunk_delay=0.0), audio=False)
     await app.bus.start()
     recorder = record_all(app.bus)
     await app.start()
@@ -124,7 +124,7 @@ async def test_startup_events_reach_a_bridge_attached_first() -> None:
     """
     from ui.event_bridge import EventBridge
 
-    app = Application(providers=MockProviders.create(chunk_delay=0.0))
+    app = Application(providers=MockProviders.create(chunk_delay=0.0), audio=False)
     bridge = EventBridge(app.bus)
     running: list[bool] = []
     states: list[tuple[object, object]] = []

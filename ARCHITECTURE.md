@@ -84,6 +84,26 @@ If the remote participant starts speaking while the prompter is playing, playbac
 
 Barge-in is a required behaviour, not a future improvement.
 
+## The prompter must not hear itself
+
+Loopback capture takes the whole mix of an output device, and the prompter plays into that same
+device, so every synthesized phrase comes back into the inbound pipeline.
+
+Without protection this produces two faults: the prompter interrupts itself through barge-in, and
+its own words are recorded as something the other person said.
+
+Therefore the inbound pipeline is muted while the prompter is audible, plus a short tail because
+loopback lags behind playback (`audio/playback_gate.py`).
+
+The outbound pipeline is never muted: the user speaking over their own prompt is the whole point.
+
+Consequence: while the prompter speaks, the other participant is not transcribed. Phrases are
+short, so the gap is short. Removing it needs either acoustic echo cancellation or per-process
+loopback capture.
+
+The user is assumed to wear headphones. Through open speakers the prompter also reaches the
+microphone, and the outbound pipeline would translate the application's own voice.
+
 ## Conversation context
 
 Translation is never performed on an isolated phrase.

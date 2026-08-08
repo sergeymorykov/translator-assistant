@@ -41,7 +41,7 @@ disallow_any_explicit = false
 files = ["app", "config", "core", "main.py", "pipeline", "services", "tests", "ui"]
 
 [[tool.mypy.overrides]]
-module = "qasync.*"
+module = ["qasync.*", "soundcard.*"]
 ignore_missing_imports = true
 
 [tool.ruff]

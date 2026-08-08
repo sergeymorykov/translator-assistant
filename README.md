@@ -84,6 +84,10 @@ A failure in one pipeline never stops the other one.
 
 If the remote participant starts speaking while the prompter is playing, playback is interrupted immediately (barge-in).
 
+**Headphones are required.** The prompter is captured by the same loopback that records the
+meeting, so the inbound pipeline is muted while it speaks. Through open speakers the prompter
+would also reach the microphone and the application would start translating its own voice.
+
 ## Translation style
 
 The application supports exactly one style: Academic Student.

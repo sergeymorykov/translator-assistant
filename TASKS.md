@@ -35,11 +35,17 @@
 
 ## Phase 2 — Audio
 
-- [ ] Device enumeration
-- [ ] Microphone capture
-- [ ] WASAPI loopback capture
-- [ ] Monitor output playback
-- [ ] Voice activity detection
+- [x] Audio backend protocol and `soundcard` implementation
+- [x] Conversion between `AudioFrame` and numpy
+- [x] Device enumeration for the three roles
+- [x] Microphone capture (outbound)
+- [x] WASAPI loopback capture (inbound)
+- [x] Monitor output playback (headphones only)
+- [x] Adaptive voice activity detection
+- [x] Utterance segmentation with pre-roll and pause tolerance
+- [x] Echo gate: the prompter must not be heard as the other person
+- [ ] Re-enumerate devices while running (hot plug)
+- [ ] Acoustic echo cancellation, so the meeting stays transcribed while the prompter speaks
 
 ## Phase 3 — STT
 
