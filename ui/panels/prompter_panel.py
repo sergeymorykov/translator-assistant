@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui.widgets.confidence_bar import ConfidenceBar
+from ui.widgets.speed_control import SpeedControl
 
 _IDLE = "готов"
 
@@ -29,6 +30,7 @@ class PrompterPanel(QGroupBox):
     replay_requested = Signal()
     stop_requested = Signal()
     prompter_toggled = Signal(bool)
+    speed_requested = Signal(float)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("Подсказка для вас", parent)
@@ -51,6 +53,9 @@ class PrompterPanel(QGroupBox):
         self._enabled.setToolTip("Произносить подсказку в наушники. Собеседник этого не слышит.")
         self._enabled.toggled.connect(self.prompter_toggled)
 
+        self._speed = SpeedControl()
+        self._speed.speed_changed.connect(self.speed_requested)
+
         self._replay = QPushButton("Повторить")
         self._replay.clicked.connect(self.replay_requested)
         self._stop = QPushButton("Стоп")
@@ -67,6 +72,7 @@ class PrompterPanel(QGroupBox):
     def _build_controls(self) -> QHBoxLayout:
         controls = QHBoxLayout()
         controls.addWidget(self._enabled)
+        controls.addWidget(self._speed)
         controls.addStretch(1)
         controls.addWidget(self._playback)
         controls.addWidget(self._replay)
@@ -102,12 +108,17 @@ class PrompterPanel(QGroupBox):
         wording = "прервано собеседником" if reason == "barge_in" else f"остановлено ({reason})"
         self._playback.setText(f"{wording}, {played_ms / 1000:.1f} с")
 
+    def set_speed(self, speed: float) -> None:
+        """Show the tempo the prompter settled on, which may be clamped."""
+        self._speed.set_speed(speed)
+
     def set_prompter_enabled(self, enabled: bool, reason: str) -> None:
         """Reflect the prompter state without re-emitting the toggle signal."""
         self._enabled.blockSignals(True)
         self._enabled.setChecked(enabled)
         self._enabled.blockSignals(False)
         self._replay.setEnabled(enabled)
+        self._speed.setEnabled(enabled)
         if not enabled and reason:
             self._playback.setText(f"выключен: {reason}")
         elif not enabled:

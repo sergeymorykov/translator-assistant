@@ -65,7 +65,8 @@ class UtteranceProcessor:
         self._translator = translator
         self._tts = tts
         self._degradation = degradation
-        self._failures = FailureReporter(bus, degradation)
+        self._degrade = FailureReporter(bus, degradation).report
+        """Every stage degrades the same way, so it is the reporter's own method."""
 
     async def recognize(self, event: UtteranceCaptured) -> Recognized | None:
         """Stream recognition. Returns ``None`` when nothing usable came out."""
@@ -79,7 +80,7 @@ class UtteranceProcessor:
         try:
             final = await self._stream_transcript(event, cid, pipeline)
         except ProviderError as error:
-            self._degrade(ServiceKind.STT, error, cid, pipeline)
+            self._degrade(ServiceKind.STT, error, correlation_id=cid, pipeline=pipeline)
             return None
         if final is None:
             return None
@@ -194,7 +195,9 @@ class UtteranceProcessor:
         pipeline: PipelineId,
     ) -> None:
         """Degraded mode: show the recognized text instead of a translation."""
-        self._degrade(ServiceKind.TRANSLATION, error, correlation_id, pipeline)
+        self._degrade(
+            ServiceKind.TRANSLATION, error, correlation_id=correlation_id, pipeline=pipeline
+        )
         self._bus.publish(
             TranslationSkipped(
                 correlation_id=correlation_id,
@@ -213,6 +216,7 @@ class UtteranceProcessor:
         correlation_id: UUID,
         pipeline: PipelineId,
         on_chunk: Callable[[float], None] | None = None,
+        speed: float = 1.0,
     ) -> bool:
         """Synthesize and stream the prompt into the headphones.
 
@@ -226,11 +230,22 @@ class UtteranceProcessor:
             SpeechSynthesisStarted(correlation_id=correlation_id, pipeline=pipeline, text=text)
         )
         try:
-            played_ms, chunks = await self._stream_speech(text, correlation_id, pipeline, on_chunk)
+            played_ms, chunks = await self._stream_speech(
+                text, correlation_id, pipeline, on_chunk, speed
+            )
         except ProviderError as error:
-            self._degrade(ServiceKind.TTS, error, correlation_id, pipeline)
+            self._degrade(
+                ServiceKind.TTS, error, correlation_id=correlation_id, pipeline=pipeline
+            )
             return False
         self._degradation.on_success(ServiceKind.TTS)
+        self._announce_spoken(correlation_id, pipeline, played_ms, chunks)
+        return True
+
+    def _announce_spoken(
+        self, correlation_id: UUID, pipeline: PipelineId, played_ms: float, chunks: int
+    ) -> None:
+        """Report a phrase that was spoken in full, rather than interrupted."""
         self._bus.publish(
             SpeechSynthesisCompleted(
                 correlation_id=correlation_id,
@@ -244,7 +259,6 @@ class UtteranceProcessor:
                 correlation_id=correlation_id, pipeline=pipeline, played_ms=played_ms
             )
         )
-        return True
 
     async def _stream_speech(
         self,
@@ -252,12 +266,13 @@ class UtteranceProcessor:
         correlation_id: UUID,
         pipeline: PipelineId,
         on_chunk: Callable[[float], None] | None,
+        speed: float,
     ) -> tuple[float, int]:
         """Publish audio chunks as they are generated, announcing the first one."""
         assert self._tts is not None
         played_ms = 0.0
         chunks = 0
-        async for frame in self._tts.synthesize(text):
+        async for frame in self._tts.synthesize(text, speed=speed):
             if chunks == 0:
                 self._bus.publish(
                     PrompterPlaybackStarted(
@@ -274,16 +289,6 @@ class UtteranceProcessor:
                 )
             )
         return played_ms, chunks
-
-    def _degrade(
-        self,
-        service: ServiceKind,
-        error: ProviderError,
-        correlation_id: UUID,
-        pipeline: PipelineId,
-    ) -> None:
-        self._failures.report(service, error, correlation_id=correlation_id, pipeline=pipeline)
-
 
 def _require_pipeline(pipeline: PipelineId | None) -> PipelineId:
     """Utterances always belong to a pipeline."""

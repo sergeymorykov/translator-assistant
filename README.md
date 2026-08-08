@@ -194,8 +194,17 @@ resampled to the project rate and re-cut into 40 ms blocks
 (`services/tts/framing.py`), so playback starts on the first block rather than
 after the phrase, and a barge-in falls silent within one block.
 
-Both engines accept a tempo: Piper scales the duration, Edge takes a percentage.
-Nothing in the interface changes it yet.
+### Tempo
+
+The slider in the prompter panel sets how fast the voice speaks, between 0.5x
+and 1.5x. Piper scales phoneme durations, Edge takes a percentage; neither is an
+exact multiplier, because pauses do not stretch with the words. Measured on the
+same phrase: 4.2 s at 1.00x, 7.2 s at 0.50x, 3.1 s at 1.50x.
+
+A new tempo applies to the next phrase, and to a replay of the current one — it
+never interrupts a phrase the user is already listening to. The value is clamped
+before it reaches a voice, and the interface shows the tempo that was applied
+rather than the one that was asked for.
 
 ### Latency
 

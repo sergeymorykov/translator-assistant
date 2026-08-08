@@ -82,10 +82,13 @@
 - [x] Engine PCM resampled and re-cut into playback blocks without seams
 - [x] Both engines honour the requested tempo
 - [x] Measured on the real engine: 0.25 s per four second phrase, 17x realtime
-- [ ] Speed control in the interface, carried into the synthesis call
+- [x] Speed control in the interface, carried into the synthesis call
+- [x] The applied tempo is published, so the slider shows what will be heard
+- [x] A new tempo never interrupts the phrase already being heard
 - [ ] Karaoke highlighting — Piper reports phoneme alignments, so the timings
       can come from the engine rather than being estimated
 - [ ] Measure the online engine the same way
+- [ ] Remember the tempo between sessions
 
 ## Phase 6 — Conversation Manager
 

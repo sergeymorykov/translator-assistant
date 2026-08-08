@@ -12,11 +12,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from uuid import UUID
 
+from config import settings
 from core.event_bus import EventBus
 from core.events.base import PipelineId
-from core.events.prompter import PlaybackCancelled, PrompterEnabledChanged
+from core.events.prompter import (
+    PlaybackCancelled,
+    PrompterEnabledChanged,
+    PrompterSpeedChanged,
+)
 from core.logging_setup import log_context
 from core.models.enums import PlaybackStopReason
 from pipeline.barge_in import BargeInPolicy
@@ -28,9 +34,12 @@ logger = logging.getLogger(__name__)
 class PrompterSession:
     """Drives one phrase at a time through synthesis and playback."""
 
-    def __init__(self, bus: EventBus, *, enabled: bool) -> None:
+    def __init__(
+        self, bus: EventBus, *, enabled: bool, speed: float = settings.PROMPTER_SPEED
+    ) -> None:
         self._bus = bus
         self._enabled = enabled
+        self._speed = clamp_speed(speed)
         self._barge_in = BargeInPolicy()
         self._task: asyncio.Task[bool] | None = None
         self._stop_reason = PlaybackStopReason.USER
@@ -48,6 +57,11 @@ class PrompterSession:
     def is_playing(self) -> bool:
         """Whether a phrase is currently audible."""
         return self._barge_in.is_playing
+
+    @property
+    def speed(self) -> float:
+        """How fast the prompter speaks; 1.0 is the voice's own tempo."""
+        return self._speed
 
     @property
     def last_prompt(self) -> tuple[UUID, str] | None:
@@ -77,6 +91,7 @@ class PrompterSession:
                 correlation_id=correlation_id,
                 pipeline=PipelineId.OUTBOUND,
                 on_chunk=self._count_played,
+                speed=self._speed,
             ),
             name="prompter:speak",
         )
@@ -92,6 +107,20 @@ class PrompterSession:
         finally:
             self._barge_in.playback_ended()
             self._task = None
+
+    async def replay(self, processor: UtteranceProcessor) -> None:
+        """Speak the last phrase again, at whatever tempo is set now.
+
+        Silently does nothing when there is no phrase or the voice is off: the
+        button stays pressable, and a user pressing it early gets silence rather
+        than an error.
+        """
+        last = self._last_prompt
+        if last is None or not self._enabled:
+            return
+        await self.cancel(PlaybackStopReason.USER)
+        correlation_id, text = last
+        await self.play(processor, text, correlation_id=correlation_id)
 
     async def cancel(self, reason: PlaybackStopReason) -> bool:
         """Interrupt the current phrase. True when something was playing."""
@@ -116,6 +145,22 @@ class PrompterSession:
                 pipeline=PipelineId.OUTBOUND,
                 enabled=enabled,
                 reason="user",
+            )
+        )
+
+    def set_speed(self, speed: float, correlation_id: UUID) -> None:
+        """Change the tempo, from the next phrase on.
+
+        The phrase currently in the headphones is deliberately left alone:
+        interrupting it would cost the user what they are already listening to,
+        and the replay button is right there to hear it again at the new tempo.
+        """
+        self._speed = clamp_speed(speed)
+        self._bus.publish(
+            PrompterSpeedChanged(
+                correlation_id=correlation_id,
+                pipeline=PipelineId.OUTBOUND,
+                speed=self._speed,
             )
         )
 
@@ -150,6 +195,17 @@ class PrompterSession:
                 played_ms=self._played_ms,
             )
         )
+
+
+def clamp_speed(speed: float) -> float:
+    """Keep the tempo inside the range a voice stays intelligible in.
+
+    A value that is not a number at all falls back to the default rather than
+    poisoning every later comparison, which is what NaN would do.
+    """
+    if not math.isfinite(speed):
+        return settings.PROMPTER_SPEED
+    return min(max(speed, settings.PROMPTER_MIN_SPEED), settings.PROMPTER_MAX_SPEED)
 
 
 def _reraise_if_this_task_is_the_target() -> None:

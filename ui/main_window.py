@@ -27,6 +27,7 @@ from core.events.prompter import PrompterReplayRequested, StopPlaybackRequested
 from core.events.ui import (
     ConversationClearRequested,
     DeviceSelectionRequested,
+    PrompterSpeedRequested,
     PrompterToggleRequested,
     SimulatedUtteranceRequested,
     StartSessionRequested,
@@ -125,6 +126,7 @@ class MainWindow(QMainWindow):
         self._prompter.replay_requested.connect(self._request_replay)
         self._prompter.stop_requested.connect(self._request_stop_playback)
         self._prompter.prompter_toggled.connect(self._request_prompter_toggle)
+        self._prompter.speed_requested.connect(self._request_prompter_speed)
         self._conversation.clear_requested.connect(self._request_clear)
         self._devices.device_selected.connect(self._request_device)
 
@@ -140,6 +142,7 @@ class MainWindow(QMainWindow):
         bridge.playback_finished.connect(self._prompter.show_finished)
         bridge.playback_cancelled.connect(self._prompter.show_cancelled)
         bridge.prompter_enabled_changed.connect(self._prompter.set_prompter_enabled)
+        bridge.prompter_speed_changed.connect(self._prompter.set_speed)
         bridge.turn_recorded.connect(self._conversation.add_turn)
         bridge.conversation_cleared.connect(self._on_conversation_cleared)
         bridge.session_running.connect(self._set_running)
@@ -173,6 +176,9 @@ class MainWindow(QMainWindow):
 
     def _request_prompter_toggle(self, enabled: bool) -> None:
         self._bus.publish(PrompterToggleRequested(pipeline=PipelineId.OUTBOUND, enabled=enabled))
+
+    def _request_prompter_speed(self, speed: float) -> None:
+        self._bus.publish(PrompterSpeedRequested(pipeline=PipelineId.OUTBOUND, speed=speed))
 
     def _request_clear(self) -> None:
         self._bus.publish(ConversationClearRequested())

@@ -45,6 +45,13 @@ class PrompterToggleRequested(Event):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class PrompterSpeedRequested(Event):
+    """The user asked the prompter to speak faster or slower."""
+
+    speed: float
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class ConversationClearRequested(Event):
     """The user asked to clear the conversation log."""
 

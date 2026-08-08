@@ -27,6 +27,7 @@ from core.events.system import (
     UtteranceCompleted,
 )
 from core.events.ui import (
+    PrompterSpeedRequested,
     PrompterToggleRequested,
     StartSessionRequested,
     StopSessionRequested,
@@ -58,10 +59,11 @@ class PipelineController:
         translator: TranslationProvider,
         tts: TextToSpeechProvider,
         prompter_enabled: bool = settings.PROMPTER_ENABLED_BY_DEFAULT,
+        prompter_speed: float = settings.PROMPTER_SPEED,
     ) -> None:
         self._bus = bus
         self._degradation = DegradationPolicy()
-        self._prompter = PrompterSession(bus, enabled=prompter_enabled)
+        self._prompter = PrompterSession(bus, enabled=prompter_enabled, speed=prompter_speed)
         self._context = ConversationWindow()
         self._subscriptions: list[Subscription] = []
         self._states = {pid: PipelineStateMachine() for pid in PipelineId}
@@ -100,6 +102,11 @@ class PipelineController:
         """Whether the prompter is currently audible."""
         return self._prompter.is_playing
 
+    @property
+    def prompter_speed(self) -> float:
+        """The tempo the next phrase will be spoken at."""
+        return self._prompter.speed
+
     # -- lifecycle ---------------------------------------------------------
 
     def attach(self) -> None:
@@ -115,6 +122,7 @@ class PipelineController:
             subscribe(StopPlaybackRequested, self._on_stop_playback),
             subscribe(PrompterReplayRequested, self._on_replay),
             subscribe(PrompterToggleRequested, self._on_prompter_toggle),
+            subscribe(PrompterSpeedRequested, self._on_prompter_speed),
             subscribe(
                 ConversationContextChanged, self._on_context, policy=OverflowPolicy.UNBOUNDED
             ),
@@ -200,17 +208,13 @@ class PipelineController:
 
     async def _on_replay(self, event: PrompterReplayRequested) -> None:
         """Speak the last prompt again."""
-        last = self._prompter.last_prompt
-        if last is None or not self._prompter.enabled:
-            return
-        await self._prompter.cancel(PlaybackStopReason.USER)
-        correlation_id, text = last
-        await self._prompter.play(
-            self._processors[PipelineId.OUTBOUND], text, correlation_id=correlation_id
-        )
+        await self._prompter.replay(self._processors[PipelineId.OUTBOUND])
 
     async def _on_prompter_toggle(self, event: PrompterToggleRequested) -> None:
         await self._prompter.set_enabled(event.enabled, event.correlation_id)
+
+    async def _on_prompter_speed(self, event: PrompterSpeedRequested) -> None:
+        self._prompter.set_speed(event.speed, event.correlation_id)
 
     async def _on_context(self, event: ConversationContextChanged) -> None:
         self._context = event.window

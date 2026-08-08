@@ -41,6 +41,8 @@ class MockTextToSpeechProvider:
         self._chunk_delay = chunk_delay
         self._available = available
         self._closed = False
+        self.last_speed: float | None = None
+        """Tempo of the most recent request, so the wiring can be asserted."""
 
     @property
     def language(self) -> Language:
@@ -56,6 +58,7 @@ class MockTextToSpeechProvider:
         self._guard()
         if speed <= 0:
             raise ValueError("speed must be positive")
+        self.last_speed = speed
         total_frames = self._frame_count(text, speed)
         chunk_frames = max(1, int(self._sample_rate * _CHUNK_MS / 1000))
         for start in range(0, total_frames, chunk_frames):

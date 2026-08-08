@@ -26,6 +26,18 @@ class PrompterEnabledChanged(Event):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class PrompterSpeedChanged(Event):
+    """The tempo the prompter will actually speak at.
+
+    Published rather than assumed: the requested value is clamped to the range
+    the voices stay intelligible in, and the interface has to show the tempo the
+    user will hear, not the one they asked for.
+    """
+
+    speed: float
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class PrompterPlaybackRequested(Event):
     """Ask the prompter to speak a phrase into the user headphones."""
 

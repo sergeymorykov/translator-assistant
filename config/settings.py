@@ -60,6 +60,10 @@ PROMPTER_MIN_SPEED = 0.5
 
 PROMPTER_MAX_SPEED = 1.5
 
+# Granularity of the control. Finer than this is below what the ear resolves in
+# a spoken phrase, and it only makes the slider harder to land on 1.0.
+PROMPTER_SPEED_STEP = 0.05
+
 # Conversation context
 CONVERSATION_CONTEXT_SIZE = 10
 
