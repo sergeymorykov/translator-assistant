@@ -7,7 +7,10 @@ name = "translator-assistant"
 version = "0.1.0"
 description = "Real-time meeting assistant for a Russian-speaking student"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "PySide6>=6.7",
+    "qasync>=0.27",
+]
 
 [project.optional-dependencies]
 dev = [
@@ -17,10 +20,13 @@ dev = [
     "ruff>=0.6",
 ]
 
+[project.scripts]
+translator-assistant = "main:main"
+
 [tool.setuptools]
-packages = ["config", "core", "core.events", "core.models", "pipeline", "services",
-            "services.conversation", "services.latency", "services.stt",
-            "services.translation", "services.tts"]
+packages = ["app", "config", "core", "core.events", "core.models", "pipeline", "services",
+            "services.conversation", "services.latency", "services.simulation", "services.stt",
+            "services.translation", "services.tts", "ui", "ui.panels", "ui.widgets"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -32,7 +38,11 @@ python_version = "3.11"
 strict = true
 warn_unreachable = true
 disallow_any_explicit = false
-files = ["config", "core", "pipeline", "services", "tests"]
+files = ["app", "config", "core", "main.py", "pipeline", "services", "tests", "ui"]
+
+[[tool.mypy.overrides]]
+module = "qasync.*"
+ignore_missing_imports = true
 
 [tool.ruff]
 line-length = 100
@@ -40,6 +50,8 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "UP", "B", "C4", "SIM", "RUF"]
+# The interface is in Russian; Cyrillic in UI strings is intentional.
+ignore = ["RUF001", "RUF002", "RUF003"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["B011"]

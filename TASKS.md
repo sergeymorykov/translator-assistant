@@ -21,14 +21,17 @@
 
 ### Step 1.2 — UI
 
-- [ ] Application entry point `main.py` with qasync event loop
-- [ ] Main window: remote Russian text panel
-- [ ] Main window: local English prompt panel with confidence indicator
-- [ ] Conversation log panel fed by `ConversationMemory`
-- [ ] Latency indicator fed by `LatencyMonitor`
-- [ ] Device selection for the three audio roles
-- [ ] Prompter toggle, replay and stop controls
-- [ ] Run the whole application on mock providers
+- [x] Application assembly (`app/composition.py`)
+- [x] Scripted input, so both pipelines can be driven without a microphone
+- [x] Bus to Qt bridge (`ui/event_bridge.py`)
+- [x] Application entry point `main.py` with qasync event loop
+- [x] Main window: remote Russian text panel
+- [x] Main window: local English prompt panel with confidence indicator
+- [x] Conversation log panel fed by `ConversationMemory`
+- [x] Latency indicator fed by `LatencyMonitor`
+- [x] Device selection for the three audio roles
+- [x] Prompter toggle, replay and stop controls
+- [x] Run the whole application on mock providers
 
 ## Phase 2 — Audio
 

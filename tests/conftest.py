@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from typing import TYPE_CHECKING
+import os
+from collections.abc import AsyncIterator, Iterator
+from typing import TYPE_CHECKING, Any
 
 import pytest
+
+# Qt must never try to open a real window during tests.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from core.event_bus import EventBus, OverflowPolicy
 from core.events.base import Event
@@ -13,6 +17,7 @@ from core.models.audio import AudioFrame, SampleFormat
 
 if TYPE_CHECKING:
     from tests.harness import Harness
+    from ui.event_bridge import EventBridge
 
 
 @pytest.fixture
@@ -69,6 +74,31 @@ def make_frame(*, duration_ms: float = 1000.0, sample_rate: int = 16000) -> Audi
     )
 
 
+class SignalSpy:
+    """Records the arguments a Qt signal was emitted with."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+
+    def __call__(self, *args: Any) -> None:
+        self.calls.append(args)
+
+    @property
+    def last(self) -> tuple[Any, ...]:
+        """Arguments of the most recent emission."""
+        assert self.calls, "signal was never emitted"
+        return self.calls[-1]
+
+
+@pytest.fixture(scope="session")
+def qt_app() -> Iterator[object]:
+    """One offscreen QApplication for the whole session."""
+    from PySide6.QtWidgets import QApplication
+
+    instance = QApplication.instance() or QApplication([])
+    yield instance
+
+
 @pytest.fixture
 async def harness(bus: EventBus) -> AsyncIterator[Harness]:
     """A started controller with mock providers and conversation memory."""
@@ -79,3 +109,16 @@ async def harness(bus: EventBus) -> AsyncIterator[Harness]:
         yield instance
     finally:
         await instance.shutdown()
+
+
+@pytest.fixture
+async def bridge(bus: EventBus, qt_app: object) -> AsyncIterator[EventBridge]:
+    """An attached bus-to-Qt bridge."""
+    from ui.event_bridge import EventBridge as Bridge
+
+    instance = Bridge(bus)
+    instance.attach()
+    try:
+        yield instance
+    finally:
+        instance.detach()

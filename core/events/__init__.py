@@ -59,6 +59,7 @@ from core.events.ui import (
     DeviceSelectionRequested,
     MicrophoneMuteToggled,
     PrompterToggleRequested,
+    SimulatedUtteranceRequested,
     StartSessionRequested,
     StopSessionRequested,
 )
@@ -95,6 +96,7 @@ __all__ = [
     "ServiceHealthChanged",
     "SessionStarted",
     "SessionStopped",
+    "SimulatedUtteranceRequested",
     "Speaker",
     "SpeechAudioChunkReady",
     "SpeechEnded",

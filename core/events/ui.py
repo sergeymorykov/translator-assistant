@@ -47,3 +47,14 @@ class PrompterToggleRequested(Event):
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ConversationClearRequested(Event):
     """The user asked to clear the conversation log."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SimulatedUtteranceRequested(Event):
+    """Run a typed phrase through a pipeline as if it had been spoken.
+
+    Lets the whole application be exercised before audio capture exists, and
+    stays useful afterwards for reproducing a conversation without a meeting.
+    """
+
+    text: str
