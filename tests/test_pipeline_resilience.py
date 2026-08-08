@@ -167,6 +167,21 @@ async def test_replay_without_a_prompt_does_nothing(harness: Harness) -> None:
     assert harness.listener.count(PrompterPlaybackStarted) == 0
 
 
+async def test_replay_stays_silent_while_the_prompter_is_off(harness: Harness) -> None:
+    """The button is still pressable, and pressing it must not start a voice."""
+    await speak_into(harness, PipelineId.OUTBOUND, "повтори это")
+    harness.bus.publish(
+        PrompterToggleRequested(pipeline=PipelineId.OUTBOUND, enabled=False)
+    )
+    await harness.bus.drain()
+    spoken = harness.listener.count(PrompterPlaybackStarted)
+
+    harness.bus.publish(PrompterReplayRequested())
+    await harness.bus.drain()
+
+    assert harness.listener.count(PrompterPlaybackStarted) == spoken
+
+
 # -- degradation -----------------------------------------------------------
 
 

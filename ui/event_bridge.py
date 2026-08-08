@@ -17,7 +17,11 @@ from PySide6.QtCore import QObject, Signal
 from core.event_bus import EventBus, OverflowPolicy, Subscription
 from core.events.audio import AudioDevicesEnumerated
 from core.events.base import Event, PipelineId
-from core.events.conversation import ConversationCleared, ConversationUpdated
+from core.events.conversation import (
+    ConversationCleared,
+    ConversationExported,
+    ConversationUpdated,
+)
 from core.events.prompter import (
     PlaybackCancelled,
     PrompterEnabledChanged,
@@ -78,6 +82,8 @@ class EventBridge(QObject):
     # Conversation log.
     turn_recorded = Signal(object)
     conversation_cleared = Signal()
+    conversation_exported = Signal(str, int)
+    """Where the conversation was saved, and how many turns went into it."""
 
     # Status.
     session_running = Signal(bool)
@@ -121,6 +127,7 @@ class EventBridge(QObject):
             subscribe(TranslationSkipped, self._on_translation_skipped, policy=_KEEP_ALL),
             subscribe(ConversationUpdated, self._on_turn, policy=_KEEP_ALL),
             subscribe(ConversationCleared, self._on_cleared, policy=_KEEP_ALL),
+            subscribe(ConversationExported, self._on_exported, policy=_KEEP_ALL),
         ]
 
     def _attach_prompter(self) -> list[Subscription]:
@@ -186,6 +193,9 @@ class EventBridge(QObject):
 
     async def _on_cleared(self, event: ConversationCleared) -> None:
         self.conversation_cleared.emit()
+
+    async def _on_exported(self, event: ConversationExported) -> None:
+        self.conversation_exported.emit(event.path, event.turns)
 
     async def _on_playback_started(self, event: PrompterPlaybackStarted) -> None:
         self.playback_started.emit(event.text)

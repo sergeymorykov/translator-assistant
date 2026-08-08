@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from core.event_bus import EventBus
 from core.events.audio import UtteranceCaptured
 from core.events.base import PipelineId, new_correlation_id
 from core.events.prompter import (
@@ -20,7 +21,7 @@ from core.events.system import (
 from core.events.translation import TranslationCompleted
 from core.models.enums import Language, PipelineState
 from tests.conftest import make_frame
-from tests.harness import Harness, settle, speak_into
+from tests.harness import Harness, build_harness, settle, speak_into
 
 # -- lifecycle -------------------------------------------------------------
 
@@ -71,14 +72,20 @@ async def test_inbound_streams_partial_transcripts(harness: Harness) -> None:
 # -- outbound pipeline -----------------------------------------------------
 
 
-async def test_outbound_speaks_into_the_headphones(harness: Harness) -> None:
-    await speak_into(harness, PipelineId.OUTBOUND, "привет как дела")
+async def test_outbound_speaks_into_the_headphones(bus: EventBus) -> None:
+    # A phrase of realistic length, because counting the blocks is the point:
+    # the shortened one the rest of the suite uses fits into a handful of them.
+    own = await build_harness(bus, ms_per_character=60.0)
+    try:
+        await speak_into(own, PipelineId.OUTBOUND, "привет как дела")
 
-    completed = harness.listener.of(TranslationCompleted)
-    assert completed[0].target_language is Language.EN  # type: ignore[attr-defined]
-    assert harness.listener.count(PrompterPlaybackStarted) == 1
-    assert harness.listener.count(PrompterPlaybackFinished) == 1
-    assert harness.listener.count(SpeechAudioChunkReady) > 5, "synthesis must stream"
+        completed = own.listener.of(TranslationCompleted)
+        assert completed[0].target_language is Language.EN  # type: ignore[attr-defined]
+        assert own.listener.count(PrompterPlaybackStarted) == 1
+        assert own.listener.count(PrompterPlaybackFinished) == 1
+        assert own.listener.count(SpeechAudioChunkReady) > 5, "synthesis must stream"
+    finally:
+        await own.shutdown()
 
 
 async def test_playback_starts_before_synthesis_completes(harness: Harness) -> None:

@@ -16,10 +16,16 @@ from core.models.speech import WordMark
 from pipeline.karaoke import KaraokeScheduler
 from services.tts.word_marks import lay_out
 from tests.conftest import Recorder, SignalSpy, make_frame
-from tests.harness import Harness, speak_into
+from tests.harness import Harness, build_harness, speak_into
 from ui.event_bridge import EventBridge
 
 PHRASE = "one two three"
+
+_BARGE_IN_MS_PER_CHARACTER = 20.0
+"""Long enough to interrupt a six word prompt partway: about 140 ms per word."""
+
+_BARGE_IN_SILENCE_S = 0.5
+"""Covers three of those words, so a highlight that kept running would show."""
 
 
 def _marks(total_ms: float = 120.0) -> tuple[WordMark, ...]:
@@ -185,31 +191,38 @@ async def test_a_prompt_highlights_its_words(harness: Harness) -> None:
     assert all(event.pipeline is PipelineId.OUTBOUND for event in spoken)
 
 
-async def test_barge_in_stops_the_highlighting(harness: Harness) -> None:
+async def test_barge_in_stops_the_highlighting(bus: EventBus) -> None:
     """The prompt stays on screen; only the moving highlight goes away."""
-    harness.outbound_stt.push("довольно длинная фраза для подсказки")
-    harness.bus.publish(
-        UtteranceCaptured(
-            correlation_id=new_correlation_id(),
-            pipeline=PipelineId.OUTBOUND,
-            frame=make_frame(),
+    # The phrase has to be long enough that the interruption lands inside it,
+    # and the wait afterwards longer than the gap between two words - otherwise
+    # no further word was due anyway and the test proves nothing.
+    harness = await build_harness(bus, ms_per_character=_BARGE_IN_MS_PER_CHARACTER)
+    try:
+        harness.outbound_stt.push("довольно длинная фраза для подсказки")
+        harness.bus.publish(
+            UtteranceCaptured(
+                correlation_id=new_correlation_id(),
+                pipeline=PipelineId.OUTBOUND,
+                frame=make_frame(),
+            )
         )
-    )
-    # Interrupt while the phrase is still being heard, not after it ended.
-    await _drain_until(harness.listener, harness.bus, 1)
-    before = len(_spoken(harness.listener))
+        await _drain_until(harness.listener, bus, 1)
+        before = len(_spoken(harness.listener))
 
-    harness.bus.publish(
-        StopPlaybackRequested(
-            pipeline=PipelineId.OUTBOUND, reason=PlaybackStopReason.BARGE_IN
+        bus.publish(
+            StopPlaybackRequested(
+                pipeline=PipelineId.OUTBOUND, reason=PlaybackStopReason.BARGE_IN
+            )
         )
-    )
-    await harness.bus.drain()
-    await asyncio.sleep(0.1)
-    await harness.bus.drain()
+        await bus.drain()
+        await asyncio.sleep(_BARGE_IN_SILENCE_S)
+        await bus.drain()
 
-    assert len(_spoken(harness.listener)) == before
-    assert before > 0, "some of the phrase must have been highlighted first"
+        spoken = _spoken(harness.listener)
+        assert 0 < before < 6, "the phrase must be interrupted partway, not after it ends"
+        assert len(spoken) == before
+    finally:
+        await harness.shutdown()
 
 
 # -- the interface ---------------------------------------------------------
@@ -245,17 +258,35 @@ def test_the_panel_marks_only_the_spoken_word(qt_app: object) -> None:
     assert ">two</span>" in marked
 
 
-def test_the_panel_escapes_the_phrase(qt_app: object) -> None:
-    """A translation is model output and may contain characters that are markup."""
+def test_the_panel_escapes_a_marked_phrase(qt_app: object) -> None:
+    """A translation is model output and may contain characters that are markup.
+
+    All three parts carry some: the text before the marked word, the word
+    itself, and the text after it. Leaving any one of them unescaped has to
+    break this, which it would not if only one of them held a special character.
+    """
+    from ui.panels.prompter_panel import PrompterPanel
+    from ui.theme import SPOKEN_WORD_STYLE
+
+    panel = PrompterPanel()
+    panel.show_playing("a & b <c> d < e")
+
+    panel.highlight_word(6, 9)
+
+    assert panel._prompt.text() == (
+        f'a &amp; b <span style="{SPOKEN_WORD_STYLE}">&lt;c&gt;</span> d &lt; e'
+    )
+
+
+def test_the_panel_escapes_a_phrase_with_nothing_marked(qt_app: object) -> None:
+    """The state every prompt is in before its first word is pronounced."""
     from ui.panels.prompter_panel import PrompterPanel
 
     panel = PrompterPanel()
-    panel.show_playing("a < b & c")
 
-    panel.highlight_word(0, 1)
+    panel.show_prompt("x <y> & z")
 
-    assert "&lt;" in panel._prompt.text()
-    assert "&amp;" in panel._prompt.text()
+    assert panel._prompt.text() == "x &lt;y&gt; &amp; z"
 
 
 @pytest.mark.parametrize("span", [(-1, 3), (5, 2), (0, 999)])

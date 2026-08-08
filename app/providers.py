@@ -67,6 +67,8 @@ class Providers:
                 ready = await provider.preload() and ready
         if isinstance(self.tts, PreloadableProvider) and not await self.tts.preload():
             logger.warning("The voice could not be loaded; the prompter stays text only")
+        if isinstance(self.translator, PreloadableProvider) and not await self.translator.preload():
+            logger.warning("Translation is unavailable; the recognized text is what is shown")
         return ready
 
     async def aclose(self) -> None:

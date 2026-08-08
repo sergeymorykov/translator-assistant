@@ -143,6 +143,16 @@ Translation is never performed on an isolated phrase.
 
 Without preceding context an LLM cannot resolve pronouns, abbreviations and terminology.
 
+It owns two views of the same conversation: the window, deliberately short
+because a long history costs tokens and dilutes the phrase being translated, and
+the whole record, which is what the log shows and an export writes out. One owner
+keeps them from disagreeing.
+
+Both are ordered by when a turn was said, not by when its translation came back.
+The pipelines are independent and run at different speeds - an outbound turn is
+not finished until its prompt has been spoken - so arrival order interleaves a
+conversation wrongly and hands the model a reply before its question.
+
 ## Separation of responsibilities
 
 `EventBus` only delivers events. It contains no business logic.

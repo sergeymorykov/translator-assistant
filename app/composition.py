@@ -17,7 +17,7 @@ from app.providers import Providers, build_providers
 from config import settings
 from core.event_bus import EventBus
 from pipeline.controller import PipelineController
-from services.conversation import ConversationMemory
+from services.conversation import ConversationExporter, ConversationMemory
 from services.latency import LatencyMonitor
 from services.simulation import ScriptedInput
 
@@ -43,6 +43,7 @@ class Application:
         self.audio: AudioStack | None = self._build_audio() if audio else None
         """None when running without sound hardware; typed input still works."""
         self.memory = ConversationMemory(self.bus, size=context_size)
+        self.exporter = ConversationExporter(self.bus, self.memory)
         self.latency = LatencyMonitor(self.bus)
         self.scripted_input = self._build_scripted_input()
         self.controller = PipelineController(
@@ -75,6 +76,7 @@ class Application:
         """Start the bus, the services and both pipelines."""
         await self.bus.start()
         self.memory.start()
+        self.exporter.start()
         self.latency.start()
         if self.scripted_input is not None:
             self.scripted_input.start()
@@ -96,6 +98,7 @@ class Application:
         if self.scripted_input is not None:
             self.scripted_input.stop()
         self.latency.stop()
+        self.exporter.stop()
         self.memory.stop()
         await self.bus.stop()
         await self.providers.aclose()

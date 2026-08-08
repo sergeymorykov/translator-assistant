@@ -10,6 +10,9 @@ logs/
 # Voice models are downloaded on first run, not committed. Anchored to the root:
 # an unanchored "models/" also matches core/models/, which is source code.
 /models/
+
+# Exported conversations are what was said in a meeting. Never commit them.
+/conversations/
 .venv/
 venv/
 *.egg-info/

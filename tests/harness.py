@@ -38,12 +38,27 @@ class Harness:
         self.memory.stop()
 
 
-async def build_harness(bus: EventBus, *, chunk_delay: float = 0.001) -> Harness:
+TEST_MS_PER_CHARACTER = 4.0
+"""How long a synthesized phrase takes to say, in tests.
+
+Playback is paced by a real clock, so this is time a test genuinely waits
+through. A realistic 60 ms per character would spend most of the suite listening
+to a tone; the behaviour under test does not depend on the figure. A test that
+does care - one that interrupts a phrase partway - sets its own.
+"""
+
+
+async def build_harness(
+    bus: EventBus,
+    *,
+    chunk_delay: float = 0.001,
+    ms_per_character: float = TEST_MS_PER_CHARACTER,
+) -> Harness:
     """Start a controller with mock providers on the given bus."""
     inbound_stt = MockSpeechToTextProvider(Language.EN)
     outbound_stt = MockSpeechToTextProvider(Language.RU)
     translator = MockTranslationProvider()
-    tts = MockTextToSpeechProvider(chunk_delay=chunk_delay)
+    tts = MockTextToSpeechProvider(chunk_delay=chunk_delay, ms_per_character=ms_per_character)
     listener = record_all(bus)
     memory = ConversationMemory(bus, size=5)
     memory.start()

@@ -64,8 +64,17 @@ PROMPTER_MAX_SPEED = 1.5
 # a spoken phrase, and it only makes the slider harder to land on 1.0.
 PROMPTER_SPEED_STEP = 0.05
 
-# Conversation context
+# Conversation context: how many turns the translator is shown. Bounded on
+# purpose - a longer history costs tokens and dilutes the phrase being
+# translated rather than helping it.
 CONVERSATION_CONTEXT_SIZE = 10
+
+# The whole meeting, kept for the log panel and the export. This cap is a
+# safety net against a session that is never stopped, not an expected limit:
+# two hours of conversation is a few hundred turns.
+CONVERSATION_LOG_LIMIT = 5000
+
+EXPORT_DIR = ROOT_DIR / "conversations"
 
 # Translation. Model IDs follow the configured endpoint's naming, which may
 # differ from Anthropic's own (e.g. "claude-sonnet-4.6" vs "claude-sonnet-4-6").

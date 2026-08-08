@@ -30,3 +30,15 @@ class ConversationContextChanged(Event):
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ConversationCleared(Event):
     """The user started a new conversation."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ConversationExported(Event):
+    """The conversation was written to a file.
+
+    A failure is reported as ``ErrorOccurred`` instead, like every other one:
+    losing an export must not look different from losing anything else.
+    """
+
+    path: str
+    turns: int

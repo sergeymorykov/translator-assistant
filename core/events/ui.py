@@ -57,6 +57,11 @@ class ConversationClearRequested(Event):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class ConversationExportRequested(Event):
+    """The user asked to save the conversation so far."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class SimulatedUtteranceRequested(Event):
     """Run a typed phrase through a pipeline as if it had been spoken.
 

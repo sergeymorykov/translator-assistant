@@ -26,6 +26,7 @@ from core.events.base import PipelineId
 from core.events.prompter import PrompterReplayRequested, StopPlaybackRequested
 from core.events.ui import (
     ConversationClearRequested,
+    ConversationExportRequested,
     DeviceSelectionRequested,
     PrompterSpeedRequested,
     PrompterToggleRequested,
@@ -128,6 +129,7 @@ class MainWindow(QMainWindow):
         self._prompter.prompter_toggled.connect(self._request_prompter_toggle)
         self._prompter.speed_requested.connect(self._request_prompter_speed)
         self._conversation.clear_requested.connect(self._request_clear)
+        self._conversation.export_requested.connect(self._request_export)
         self._devices.device_selected.connect(self._request_device)
 
     def _connect_bridge(self) -> None:
@@ -146,6 +148,7 @@ class MainWindow(QMainWindow):
         bridge.word_spoken.connect(self._prompter.highlight_word)
         bridge.turn_recorded.connect(self._conversation.add_turn)
         bridge.conversation_cleared.connect(self._on_conversation_cleared)
+        bridge.conversation_exported.connect(self._conversation.show_exported)
         bridge.session_running.connect(self._set_running)
         bridge.pipeline_state_changed.connect(self._status.show_pipeline_state)
         bridge.service_health_changed.connect(self._status.show_service_health)
@@ -183,6 +186,9 @@ class MainWindow(QMainWindow):
 
     def _request_clear(self) -> None:
         self._bus.publish(ConversationClearRequested())
+
+    def _request_export(self) -> None:
+        self._bus.publish(ConversationExportRequested())
 
     def _request_device(self, role: AudioDeviceRole, device: AudioDeviceInfo) -> None:
         self._bus.publish(DeviceSelectionRequested(role=role, device=device))

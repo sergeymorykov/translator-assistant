@@ -17,6 +17,7 @@ from core.events.base import new_correlation_id
 from core.models.conversation import ConversationTurn, ConversationWindow
 from core.models.enums import Language, Speaker
 from services.errors import ProviderError, ProviderUnavailableError
+from services.preloadable import PreloadableProvider
 from services.translation.claude_translator import ClaudeTranslationProvider
 from services.translation.translator import TranslationProvider
 
@@ -253,7 +254,23 @@ async def test_a_missing_key_degrades_instead_of_crashing() -> None:
     try:
         with pytest.raises(ProviderUnavailableError):
             await collect(instance)
+        assert await instance.preload() is False, "warming up must not raise either"
     finally:
         if saved is not None:
             os.environ[credentials.API_KEY_VARIABLE] = saved
         credentials._loaded = False
+
+
+async def test_the_client_is_built_before_the_first_phrase() -> None:
+    """Importing the vendor package takes seconds, and it is not interruptible.
+
+    Doing it on the first translation blocks the event loop, and the interface
+    stops responding exactly while the user is speaking.
+    """
+    prepared = FakeClient([])
+    instance = ClaudeTranslationProvider(client=prepared)
+
+    ready = await instance.preload()
+
+    assert ready
+    assert isinstance(instance, PreloadableProvider)

@@ -10,6 +10,7 @@ reason ConversationMemory exists.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from typing import Any
@@ -63,6 +64,21 @@ class ClaudeTranslationProvider:
     def model(self) -> str:
         """The model this instance talks to."""
         return self._model
+
+    async def preload(self) -> bool:
+        """Build the client before the first phrase needs it.
+
+        Importing the vendor package and constructing the client take over two
+        seconds here, all of it synchronous. Left until the first translation it
+        happens on the event loop and freezes the whole interface - the clock,
+        the log and the buttons - right when the user has started talking.
+        """
+        try:
+            await asyncio.to_thread(self._acquire)
+        except ProviderError as error:
+            logger.warning("Translation unavailable: %s", error.message)
+            return False
+        return True
 
     async def translate(
         self,

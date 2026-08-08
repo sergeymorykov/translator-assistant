@@ -245,6 +245,27 @@ prompt, and only at the end of the 248 ms for a one sentence one. Either way the
 prompter is a rounding error next to the 1.9-5.8 s the translation endpoint
 spent in the same run.
 
+## The conversation
+
+Every translated turn of both speakers is recorded. "Сохранить" in the log panel
+writes it to `conversations/` as Markdown, named so the files sort by date, and
+the panel says where it went. The directory is git-ignored: it is what was said
+in a meeting.
+
+Times in the file are offsets from the first turn, because events are stamped
+with a monotonic clock that has no calendar origin — and "seven minutes in" is
+what a transcript wants anyway.
+
+The record is not the same thing as the context window the translator is shown.
+The window is `CONVERSATION_CONTEXT_SIZE` turns, kept short because a long
+history costs tokens and dilutes the phrase being translated; the record is the
+whole meeting.
+
+Turns are ordered by when they were said. The two pipelines run at different
+speeds — an outbound turn only finishes once its prompt has been spoken — so
+recording them as their translations arrive would group all of one speaker's
+turns before the other's.
+
 ## Documents
 
 - `ARCHITECTURE.md` — architectural rules

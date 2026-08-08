@@ -95,8 +95,15 @@
 
 ## Phase 6 — Conversation Manager
 
-- [ ] Real condition orchestration
-- [ ] Conversation export
+- [x] The conversation is recorded as data, not as items in a list widget
+- [x] The record and the translator's context window are separate lengths
+- [x] Turns are ordered by when they were said, not by when their translation
+      came back — the pipelines run at different speeds and interleave
+- [x] Export to Markdown, with times relative to the start of the meeting
+- [x] The translation client is built at start-up: importing it takes 2.3 s of
+      uninterruptible work, which used to freeze the interface on the first phrase
+- [ ] Choose where an export goes, instead of always the same directory
+- [ ] Recognized text of a turn that was never translated is not recorded
 
 ## Phase 7 — Performance
 

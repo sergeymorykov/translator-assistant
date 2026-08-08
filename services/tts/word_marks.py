@@ -44,10 +44,7 @@ def lay_out(phrase: str, duration_ms: float) -> tuple[WordMark, ...]:
     marks: list[WordMark] = []
     elapsed = 0.0
     for index, ((start, end), weight) in enumerate(zip(spans, weights, strict=True)):
-        # The last word absorbs the rounding, so the marks end exactly with the
-        # audio instead of a few milliseconds short of it.
-        is_last = index == len(spans) - 1
-        length = duration_ms - elapsed if is_last else duration_ms * weight / total
+        length = duration_ms * weight / total
         marks.append(
             WordMark(
                 index=index,
