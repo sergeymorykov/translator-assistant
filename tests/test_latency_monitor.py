@@ -8,7 +8,7 @@ from uuid import UUID
 import pytest
 
 from core.event_bus import EventBus
-from core.events.audio import SpeechStarted, UtteranceCaptured
+from core.events.audio import SpeechEnded, SpeechStarted, UtteranceCaptured
 from core.events.base import PipelineId, new_correlation_id
 from core.events.stt import TranscriptFinalized, TranscriptionStarted
 from core.events.system import (
@@ -21,10 +21,18 @@ from core.models.latency import PipelineStage
 from services.latency import LatencyMonitor
 from tests.conftest import make_frame, record_all
 
+SPEECH_END_MS = 20.0
+"""When the scripted speaker stops talking, and the waiting clock starts."""
+
 
 def at(offset_ms: float, base: float) -> float:
     """Absolute perf_counter value ``offset_ms`` after ``base``."""
     return base + offset_ms / 1000.0
+
+
+def waiting_ms(completed_at_ms: float) -> float:
+    """How long the user waited after finishing the utterance."""
+    return completed_at_ms - SPEECH_END_MS
 
 
 async def run_utterance(
@@ -40,6 +48,11 @@ async def run_utterance(
     """Publish a full sequence of stage events with controlled timings."""
     cid, source, target = correlation_id, pipeline.source_language, pipeline.target_language
     bus.publish(SpeechStarted(correlation_id=cid, pipeline=pipeline, created_at=base))
+    bus.publish(
+        SpeechEnded(
+            correlation_id=cid, pipeline=pipeline, created_at=at(20, base), duration_ms=20.0
+        )
+    )
     bus.publish(
         UtteranceCaptured(
             correlation_id=cid, pipeline=pipeline, created_at=at(20, base), frame=make_frame()
@@ -98,7 +111,7 @@ async def test_measures_every_stage(bus: EventBus) -> None:
     assert measured[PipelineStage.AUDIO_CAPTURE] == pytest.approx(20.0)
     assert measured[PipelineStage.STT] == pytest.approx(100.0)
     assert measured[PipelineStage.TRANSLATION] == pytest.approx(200.0)
-    assert measured[PipelineStage.END_TO_END] == pytest.approx(400.0)
+    assert measured[PipelineStage.END_TO_END] == pytest.approx(waiting_ms(400.0))
 
 
 async def test_stages_are_grouped_by_correlation_id(bus: EventBus) -> None:
@@ -116,8 +129,8 @@ async def test_stages_are_grouped_by_correlation_id(bus: EventBus) -> None:
         for e in listener.of(LatencyMeasured)
         if e.stage is PipelineStage.END_TO_END  # type: ignore[attr-defined]
     }
-    assert by_id[first] == pytest.approx(300.0)
-    assert by_id[second] == pytest.approx(900.0)
+    assert by_id[first] == pytest.approx(waiting_ms(300.0))
+    assert by_id[second] == pytest.approx(waiting_ms(900.0))
 
 
 async def test_budget_violation_names_the_slowest_stage(bus: EventBus) -> None:
@@ -132,7 +145,75 @@ async def test_budget_violation_names_the_slowest_stage(bus: EventBus) -> None:
     exceeded = listener.of(LatencyBudgetExceeded)
     assert len(exceeded) == 1
     assert exceeded[0].slowest_stage is PipelineStage.TRANSLATION  # type: ignore[attr-defined]
-    assert exceeded[0].total_ms == pytest.approx(2500.0)  # type: ignore[attr-defined]
+    assert exceeded[0].total_ms == pytest.approx(waiting_ms(2500.0))  # type: ignore[attr-defined]
+
+
+async def test_the_budget_measures_waiting_not_talking(bus: EventBus) -> None:
+    """A long sentence is not a slow one.
+
+    The two second budget is about the pause after an utterance, so the clock
+    starts when the speaker stops, not when they start.
+    """
+    listener = record_all(bus)
+    monitor = LatencyMonitor(bus, budget_ms=2000.0)
+    monitor.start()
+    base = time.perf_counter()
+    cid = new_correlation_id()
+    common = {"correlation_id": cid, "pipeline": PipelineId.INBOUND}
+
+    bus.publish(SpeechStarted(**common, created_at=base))  # type: ignore[arg-type]
+    bus.publish(
+        SpeechEnded(**common, created_at=at(9000, base), duration_ms=9000.0)  # type: ignore[arg-type]
+    )
+    bus.publish(UtteranceCompleted(**common, created_at=at(9800, base)))  # type: ignore[arg-type]
+    await bus.drain()
+
+    measured = [
+        e for e in listener.of(LatencyMeasured) if e.stage is PipelineStage.END_TO_END  # type: ignore[attr-defined]
+    ]
+    assert measured[0].elapsed_ms == pytest.approx(800.0)  # type: ignore[attr-defined]
+    assert listener.count(LatencyBudgetExceeded) == 0, "nine seconds of speech is not a violation"
+
+
+async def test_processing_after_speech_still_counts(bus: EventBus) -> None:
+    """Slowness after the speaker stops is exactly what the budget is for."""
+    listener = record_all(bus)
+    monitor = LatencyMonitor(bus, budget_ms=2000.0)
+    monitor.start()
+    base = time.perf_counter()
+    cid = new_correlation_id()
+    common = {"correlation_id": cid, "pipeline": PipelineId.OUTBOUND}
+
+    bus.publish(SpeechStarted(**common, created_at=base))  # type: ignore[arg-type]
+    bus.publish(
+        SpeechEnded(**common, created_at=at(1000, base), duration_ms=1000.0)  # type: ignore[arg-type]
+    )
+    bus.publish(UtteranceCompleted(**common, created_at=at(4000, base)))  # type: ignore[arg-type]
+    await bus.drain()
+
+    assert listener.count(LatencyBudgetExceeded) == 1
+
+
+async def test_a_discarded_utterance_raises_no_warning(bus: EventBus) -> None:
+    """Noise that recognition threw away says nothing about how fast we are."""
+    listener = record_all(bus)
+    monitor = LatencyMonitor(bus, budget_ms=2000.0)
+    monitor.start()
+    base = time.perf_counter()
+    cid = new_correlation_id()
+    common = {"correlation_id": cid, "pipeline": PipelineId.INBOUND}
+
+    bus.publish(SpeechStarted(**common, created_at=base))  # type: ignore[arg-type]
+    bus.publish(
+        SpeechEnded(**common, created_at=at(100, base), duration_ms=100.0)  # type: ignore[arg-type]
+    )
+    bus.publish(
+        UtteranceCompleted(**common, created_at=at(9000, base), succeeded=False)  # type: ignore[arg-type]
+    )
+    await bus.drain()
+
+    assert listener.count(LatencyBudgetExceeded) == 0
+    assert listener.count(LatencyMeasured) >= 1, "the timing is still recorded"
 
 
 async def test_no_violation_within_budget(bus: EventBus) -> None:

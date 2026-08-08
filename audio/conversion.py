@@ -86,6 +86,20 @@ def concat(frames: list[AudioFrame]) -> AudioFrame:
     )
 
 
+def to_mono_samples(frame: AudioFrame, *, sample_rate: int) -> NDArray[np.float32]:
+    """Flat mono float32 at the requested rate, the shape recognition expects."""
+    mono = to_numpy(to_mono(frame)).ravel()
+    if frame.sample_rate == sample_rate or mono.size == 0:
+        return mono
+    target = max(1, int(mono.size * sample_rate / frame.sample_rate))
+    resampled = np.interp(
+        np.linspace(0.0, mono.size, target, endpoint=False),
+        np.arange(mono.size, dtype=np.float32),
+        mono,
+    )
+    return resampled.astype(np.float32)
+
+
 def rms(frame: AudioFrame) -> float:
     """Root mean square loudness in ``[0, 1]``; the basis of energy based VAD."""
     if frame.is_empty:

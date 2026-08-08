@@ -11,6 +11,7 @@ ignore this service entirely.
 from __future__ import annotations
 
 import logging
+from typing import Protocol, runtime_checkable
 
 from config import settings
 from core.event_bus import EventBus, OverflowPolicy, Subscription
@@ -19,9 +20,17 @@ from core.events.base import PipelineId, new_correlation_id
 from core.events.ui import SimulatedUtteranceRequested
 from core.logging_setup import log_context
 from core.models.audio import AudioFrame, SampleFormat
-from services.stt.mock_provider import MockSpeechToTextProvider
 
 logger = logging.getLogger(__name__)
+
+
+@runtime_checkable
+class ScriptedRecognizer(Protocol):
+    """A recognizer that can be told what the next utterance says."""
+
+    def push(self, text: str) -> None:
+        """Queue a phrase to be returned instead of recognizing audio."""
+        ...
 
 _MS_PER_CHARACTER = 55.0
 _MIN_DURATION_MS = 300.0
@@ -34,8 +43,8 @@ class ScriptedInput:
         self,
         bus: EventBus,
         *,
-        inbound_stt: MockSpeechToTextProvider,
-        outbound_stt: MockSpeechToTextProvider,
+        inbound_stt: ScriptedRecognizer,
+        outbound_stt: ScriptedRecognizer,
         sample_rate: int = settings.AUDIO_SAMPLE_RATE,
     ) -> None:
         self._bus = bus

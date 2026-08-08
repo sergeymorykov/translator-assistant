@@ -99,9 +99,17 @@ class UtteranceProcessor:
     async def _stream_transcript(
         self, event: UtteranceCaptured, cid: UUID, pipeline: PipelineId
     ) -> Recognized | None:
+        """Consume the whole stream, keeping the final chunk.
+
+        Deliberately not returning early on the final chunk: leaving an async
+        generator half-consumed makes Python close it mid-flight, which strands
+        the recognizer's worker thread.
+        """
+        final: Recognized | None = None
         async for chunk in self._stt.transcribe(event.frame):
             if chunk.is_final:
-                return Recognized(text=chunk.text, confidence=chunk.confidence)
+                final = Recognized(text=chunk.text, confidence=chunk.confidence)
+                continue
             self._bus.publish(
                 TranscriptPartial(
                     correlation_id=cid,
@@ -111,7 +119,7 @@ class UtteranceProcessor:
                     confidence=chunk.confidence,
                 )
             )
-        return None
+        return final
 
     async def translate(
         self,

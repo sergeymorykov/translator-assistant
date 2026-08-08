@@ -13,7 +13,7 @@ from uuid import UUID
 
 from config import settings
 from core.event_bus import EventBus, OverflowPolicy, Subscription
-from core.events.audio import SpeechStarted, UtteranceCaptured
+from core.events.audio import SpeechEnded, SpeechStarted, UtteranceCaptured
 from core.events.base import Event, PipelineId
 from core.events.prompter import (
     PlaybackCancelled,
@@ -64,8 +64,19 @@ class _Track:
     pipeline: PipelineId
     first_seen: float
     last_seen: float
+    speech_ended: float | None = None
     started: dict[PipelineStage, float] = field(default_factory=dict)
     samples: list[LatencySample] = field(default_factory=list)
+
+    @property
+    def waiting_started(self) -> float:
+        """When the user began waiting for a result.
+
+        Not when they began speaking: the two second budget is about the pause
+        after an utterance, and a long sentence would otherwise be reported as
+        a violation no matter how fast the processing was.
+        """
+        return self.speech_ended if self.speech_ended is not None else self.first_seen
 
 
 class LatencyMonitor:
@@ -112,6 +123,8 @@ class LatencyMonitor:
         if event.pipeline is None or isinstance(event, LatencyMeasured | LatencyBudgetExceeded):
             return
         track = self._touch(event)
+        if isinstance(event, SpeechEnded):
+            track.speech_ended = event.created_at
         stage = _STAGE_START.get(type(event))
         if stage is not None:
             track.started.setdefault(stage, event.created_at)
@@ -158,7 +171,13 @@ class LatencyMonitor:
         )
 
     def _finish(self, track: _Track, event: UtteranceCompleted) -> None:
-        total_ms = (event.created_at - track.first_seen) * 1000.0
+        """Publish the end to end figure.
+
+        A budget warning is only raised for utterances that produced something:
+        a burst of noise that recognition discarded says nothing about speed,
+        and warning about it would train the user to ignore the indicator.
+        """
+        total_ms = (event.created_at - track.waiting_started) * 1000.0
         self._bus.publish(
             LatencyMeasured(
                 correlation_id=event.correlation_id,
@@ -167,7 +186,7 @@ class LatencyMonitor:
                 elapsed_ms=total_ms,
             )
         )
-        if total_ms > self._budget_ms:
+        if total_ms > self._budget_ms and event.succeeded:
             slowest = self._slowest(track)
             logger.warning(
                 "Latency budget exceeded: %.0f ms, slowest stage %s",

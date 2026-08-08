@@ -11,6 +11,7 @@ was detected are kept, because the detector always notices slightly late.
 from __future__ import annotations
 
 import logging
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from uuid import UUID
@@ -18,6 +19,7 @@ from uuid import UUID
 from audio.conversion import concat
 from audio.playback_gate import PlaybackGate
 from audio.vad import VoiceActivityDetector
+from config import settings
 from core.event_bus import EventBus, OverflowPolicy, Subscription
 from core.events.audio import AudioChunkCaptured, SpeechEnded, SpeechStarted, UtteranceCaptured
 from core.events.base import PipelineId, new_correlation_id
@@ -54,9 +56,9 @@ class UtteranceSegmenter:
         detector: VoiceActivityDetector,
         *,
         gate: PlaybackGate | None = None,
-        silence_to_end_ms: float = 700.0,
-        min_utterance_ms: float = 300.0,
-        max_utterance_ms: float = 15000.0,
+        silence_to_end_ms: float = settings.VAD_SILENCE_TO_END_MS,
+        min_utterance_ms: float = settings.VAD_MIN_UTTERANCE_MS,
+        max_utterance_ms: float = settings.VAD_MAX_UTTERANCE_MS,
     ) -> None:
         self._bus = bus
         self._pipeline = pipeline
@@ -158,6 +160,10 @@ class UtteranceSegmenter:
             SpeechEnded(
                 correlation_id=segment.correlation_id,
                 pipeline=self._pipeline,
+                # Dated back to the last voiced block: the speaker stopped then,
+                # and the silence we waited through is part of their wait, not
+                # of the recording. Latency is measured from this instant.
+                created_at=time.perf_counter() - segment.silent_ms / 1000.0,
                 duration_ms=segment.duration_ms,
             )
         )

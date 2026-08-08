@@ -24,6 +24,18 @@ class TranscriptChunk:
 
 
 @runtime_checkable
+class PreloadableProvider(Protocol):
+    """A provider with something heavy to load before the first utterance.
+
+    Optional: a provider that is ready immediately simply does not implement it.
+    """
+
+    async def preload(self) -> bool:
+        """Load and warm up. False when the engine is unavailable."""
+        ...
+
+
+@runtime_checkable
 class SpeechToTextProvider(Protocol):
     """Turns captured audio into text.
 

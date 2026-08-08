@@ -49,9 +49,20 @@
 
 ## Phase 3 — STT
 
-- [ ] faster-whisper provider
-- [ ] Two independent instances
-- [ ] Confidence extraction
+- [x] faster-whisper provider, transcription off the event loop
+- [x] One shared multilingual model instead of two instances
+- [x] Lazy loading with a warm-up that also proves the device works
+- [x] Automatic fallback from GPU to CPU
+- [x] Confidence from `avg_logprob` and `no_speech_prob`
+- [x] Scripted wrapper, so typed input uses the same code path as speech
+- [x] Latency measured from the end of speech, not from its start
+- [x] GPU support: pip-installed CUDA libraries registered for DLL search on Windows
+- [x] Model chosen by device (`large-v3-turbo` on GPU, `base` on CPU)
+- [x] VAD pause widened to 900 ms, so a phrase is not split mid-term
+- [ ] Re-recognize a phrase on demand when confidence is low
+- [ ] Prompt Whisper with the conversation context to improve terminology
+- [ ] Make VAD sensitivity adjustable: a noisy room currently produces
+      utterances from background sound
 
 ## Phase 4 — Translation
 

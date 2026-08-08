@@ -96,6 +96,45 @@ Business, casual and other styles are not supported and are not planned.
 
 See `STYLE.md` and `config/prompts.py`.
 
+## Speech recognition
+
+Recognition runs locally with faster-whisper. The model is downloaded on first run.
+
+Measured on this machine (RTX 3060 Laptop, 6 GB) with noisy synthesized speech
+containing technical terms:
+
+| model | mean WER | GPU speed | VRAM | CPU speed |
+| --- | --- | --- | --- | --- |
+| base | 31.6% | 60x realtime | 347 MiB | 5.6x |
+| small | 32.2% | 30x | 763 MiB | 1.9x |
+| medium | 28.9% | 18x | 2107 MiB | — |
+| large-v3-turbo | 21.7% | 26x | 2235 MiB | — |
+
+`WHISPER_MODEL_SIZE = "auto"` picks `large-v3-turbo` on a GPU and `base` on a
+CPU. On a GPU every model is far inside the latency budget, so the choice is
+about accuracy, and the smaller ones make mistakes that change meaning: they
+transcribed "асинхронный" as "синхронный", which would travel into the
+translation unnoticed. On a CPU the ranking inverts - anything above `base`
+spends the whole budget.
+
+Set the constant in `config/settings.py` to pin one model.
+
+The GPU is used automatically when the CUDA runtime libraries are installed:
+
+```bash
+pip install -e ".[gpu]"
+```
+
+Without them the application falls back to the CPU on its own.
+
+End to end, measured through loopback with the whole application running:
+1.65 s on the GPU with `large-v3-turbo`, 1.71 s on the CPU with `base`.
+
+Most of that is the pause the application waits out before deciding an
+utterance has ended (`VAD_SILENCE_TO_END_MS`, 900 ms). Recognition itself takes
+0.28-0.62 s. The pause is deliberately generous: at 700 ms the segmenter split
+"computer science" across two utterances.
+
 ## Documents
 
 - `ARCHITECTURE.md` — architectural rules

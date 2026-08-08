@@ -10,46 +10,18 @@ Whisper, Claude or Piper is a change in this file only.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
 from types import TracebackType
 
 from app.audio_stack import AudioStack
+from app.providers import Providers, build_providers
 from config import settings
 from core.event_bus import EventBus
-from core.models.enums import Language
 from pipeline.controller import PipelineController
 from services.conversation import ConversationMemory
 from services.latency import LatencyMonitor
 from services.simulation import ScriptedInput
-from services.stt.mock_provider import MockSpeechToTextProvider
-from services.translation.mock_translator import MockTranslationProvider
-from services.tts.mock_provider import MockTextToSpeechProvider
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True, slots=True)
-class MockProviders:
-    """The provider set used until the real engines arrive in later phases."""
-
-    inbound_stt: MockSpeechToTextProvider
-    outbound_stt: MockSpeechToTextProvider
-    translator: MockTranslationProvider
-    tts: MockTextToSpeechProvider
-
-    @classmethod
-    def create(cls, *, chunk_delay: float = 0.005) -> MockProviders:
-        """Build providers whose pacing resembles real engines.
-
-        The delay is deliberately small: it should make streaming visible
-        without spending the latency budget the real engines will need.
-        """
-        return cls(
-            inbound_stt=MockSpeechToTextProvider(Language.EN, chunk_delay=chunk_delay),
-            outbound_stt=MockSpeechToTextProvider(Language.RU, chunk_delay=chunk_delay),
-            translator=MockTranslationProvider(chunk_delay=chunk_delay),
-            tts=MockTextToSpeechProvider(chunk_delay=chunk_delay),
-        )
 
 
 class Application:
@@ -58,21 +30,18 @@ class Application:
     def __init__(
         self,
         *,
-        providers: MockProviders | None = None,
+        providers: Providers | None = None,
         context_size: int = settings.CONVERSATION_CONTEXT_SIZE,
         audio: bool = True,
+        recognition: bool = True,
     ) -> None:
         self.bus = EventBus()
-        self.providers = providers or MockProviders.create()
+        self.providers = providers or build_providers(recognition=recognition)
         self.audio: AudioStack | None = self._build_audio() if audio else None
         """None when running without sound hardware; typed input still works."""
         self.memory = ConversationMemory(self.bus, size=context_size)
         self.latency = LatencyMonitor(self.bus)
-        self.scripted_input = ScriptedInput(
-            self.bus,
-            inbound_stt=self.providers.inbound_stt,
-            outbound_stt=self.providers.outbound_stt,
-        )
+        self.scripted_input = self._build_scripted_input()
         self.controller = PipelineController(
             self.bus,
             inbound_stt=self.providers.inbound_stt,
@@ -80,6 +49,14 @@ class Application:
             translator=self.providers.translator,
             tts=self.providers.tts,
         )
+
+    def _build_scripted_input(self) -> ScriptedInput | None:
+        """Typed input needs a recognizer that accepts phrases."""
+        inbound = self.providers.inbound_script
+        outbound = self.providers.outbound_script
+        if inbound is None or outbound is None:
+            return None
+        return ScriptedInput(self.bus, inbound_stt=inbound, outbound_stt=outbound)
 
     def _build_audio(self) -> AudioStack | None:
         """Audio is optional: without it the typed input still drives everything."""
@@ -96,11 +73,15 @@ class Application:
         await self.bus.start()
         self.memory.start()
         self.latency.start()
-        self.scripted_input.start()
+        if self.scripted_input is not None:
+            self.scripted_input.start()
         self.controller.attach()
         await self.controller.start()
         if self.audio is not None:
             self.audio.start()
+        # After the pipelines are live: loading a model can take minutes on the
+        # first run, and the interface should already be usable by then.
+        await self.providers.preload()
         logger.info("%s %s started", settings.PROJECT_NAME, settings.VERSION)
 
     async def stop(self) -> None:
@@ -109,21 +90,13 @@ class Application:
             self.audio.stop()
         await self.controller.stop()
         self.controller.detach()
-        self.scripted_input.stop()
+        if self.scripted_input is not None:
+            self.scripted_input.stop()
         self.latency.stop()
         self.memory.stop()
         await self.bus.stop()
-        await self._close_providers()
+        await self.providers.aclose()
         logger.info("%s stopped", settings.PROJECT_NAME)
-
-    async def _close_providers(self) -> None:
-        for provider in (
-            self.providers.inbound_stt,
-            self.providers.outbound_stt,
-            self.providers.translator,
-            self.providers.tts,
-        ):
-            await provider.aclose()
 
     async def __aenter__(self) -> Application:
         await self.start()

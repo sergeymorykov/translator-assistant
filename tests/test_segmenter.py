@@ -156,6 +156,19 @@ async def test_stop_forgets_a_half_collected_utterance(bus: EventBus) -> None:
     assert listener.count(UtteranceCaptured) == 0
 
 
+async def test_speech_end_is_dated_to_when_talking_stopped(bus: EventBus) -> None:
+    """Latency is measured from this instant, so the waited-out pause must not
+    be counted as processing time."""
+    _, listener = build(
+        bus, "S" * 12 + "." * 40, silence_to_end_ms=200.0, min_utterance_ms=100.0
+    )
+    await feed(bus, 60)
+
+    ended = listener.of(SpeechEnded)[0]
+    captured = listener.of(UtteranceCaptured)[0]
+    assert ended.created_at < captured.created_at, "the speaker stopped before we noticed"
+
+
 async def test_published_frames_are_playable_audio(bus: EventBus) -> None:
     """The utterance must be one continuous frame, not a list of blocks."""
     _, listener = build(
