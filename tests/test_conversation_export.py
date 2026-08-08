@@ -167,6 +167,34 @@ async def test_clearing_the_conversation_empties_the_file_too(
     assert "before" not in Path(written[0].path).read_text(encoding="utf-8")
 
 
+async def test_a_chosen_destination_is_used_instead_of_the_default(
+    bus: EventBus, exported: tuple[ConversationExporter, Recorder], tmp_path: Path
+) -> None:
+    exporter, listener = exported
+    chosen = tmp_path / "notes" / "meeting.md"
+
+    bus.publish(ConversationExportRequested(path=str(chosen)))
+    await bus.drain()
+
+    written = cast(list[ConversationExported], listener.of(ConversationExported))
+    assert Path(written[0].path) == chosen
+    assert chosen.is_file(), "a directory the user names must be created for them"
+    assert not exporter.directory.exists(), "the default place is left untouched"
+
+
+async def test_an_empty_destination_still_means_the_usual_place(
+    bus: EventBus, exported: tuple[ConversationExporter, Recorder]
+) -> None:
+    """The plain button asks for nothing, and must not need to."""
+    exporter, listener = exported
+
+    bus.publish(ConversationExportRequested(path=""))
+    await bus.drain()
+
+    written = cast(list[ConversationExported], listener.of(ConversationExported))
+    assert Path(written[0].path).parent == exporter.directory
+
+
 async def test_a_failed_write_is_reported_like_any_other_failure(
     bus: EventBus, tmp_path: Path
 ) -> None:
@@ -211,3 +239,48 @@ def test_the_panel_shows_where_the_file_went(qt_app: object) -> None:
 
     panel.clear()
     assert panel._status.text() == ""
+
+
+def test_the_plain_button_asks_for_the_usual_place(qt_app: object) -> None:
+    """One click mid-meeting, with no dialog in the way."""
+    from ui.panels.conversation_panel import ConversationPanel
+
+    panel = ConversationPanel()
+    spy = SignalSpy()
+    panel.export_requested.connect(spy)
+
+    panel._export.click()
+
+    assert spy.last == ("",)
+
+
+def test_a_cancelled_dialog_asks_for_nothing(qt_app: object, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from PySide6.QtWidgets import QFileDialog
+
+    from ui.panels.conversation_panel import ConversationPanel
+
+    panel = ConversationPanel()
+    spy = SignalSpy()
+    panel.export_requested.connect(spy)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: ("", ""))
+
+    panel._export_as.click()
+
+    assert not spy.calls
+
+
+def test_a_chosen_file_is_passed_on(qt_app: object, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from PySide6.QtWidgets import QFileDialog
+
+    from ui.panels.conversation_panel import ConversationPanel
+
+    panel = ConversationPanel()
+    spy = SignalSpy()
+    panel.export_requested.connect(spy)
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName", lambda *a, **k: ("C:/notes/meeting.md", "")
+    )
+
+    panel._export_as.click()
+
+    assert spy.last == ("C:/notes/meeting.md",)

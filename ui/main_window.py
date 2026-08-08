@@ -187,8 +187,8 @@ class MainWindow(QMainWindow):
     def _request_clear(self) -> None:
         self._bus.publish(ConversationClearRequested())
 
-    def _request_export(self) -> None:
-        self._bus.publish(ConversationExportRequested())
+    def _request_export(self, path: str) -> None:
+        self._bus.publish(ConversationExportRequested(path=path))
 
     def _request_device(self, role: AudioDeviceRole, device: AudioDeviceInfo) -> None:
         self._bus.publish(DeviceSelectionRequested(role=role, device=device))

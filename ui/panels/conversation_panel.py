@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
+    QFileDialog,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -18,8 +19,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from config import settings
 from core.models.conversation import ConversationTurn
 from core.models.enums import Speaker
+from services.conversation.export import default_filename
 
 _SPEAKER_LABEL = {Speaker.REMOTE: "Собеседник", Speaker.LOCAL: "Вы"}
 
@@ -28,7 +31,8 @@ class ConversationPanel(QGroupBox):
     """Scrollable list of conversation turns."""
 
     clear_requested = Signal()
-    export_requested = Signal()
+    export_requested = Signal(str)
+    """Where to save, or empty for the usual place under a generated name."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("Журнал диалога", parent)
@@ -42,13 +46,18 @@ class ConversationPanel(QGroupBox):
 
         self._export = QPushButton("Сохранить")
         self._export.setToolTip("Записать диалог в файл, чтобы вернуться к нему после встречи.")
-        self._export.clicked.connect(self.export_requested)
+        self._export.clicked.connect(lambda: self.export_requested.emit(""))
+        self._export_as = QPushButton("…")
+        self._export_as.setToolTip("Сохранить в выбранное место")
+        self._export_as.setFixedWidth(32)
+        self._export_as.clicked.connect(self._choose_destination)
         self._clear = QPushButton("Очистить")
         self._clear.clicked.connect(self.clear_requested)
 
         controls = QHBoxLayout()
         controls.addWidget(self._status, stretch=1)
         controls.addWidget(self._export)
+        controls.addWidget(self._export_as)
         controls.addWidget(self._clear)
 
         layout = QVBoxLayout(self)
@@ -61,6 +70,19 @@ class ConversationPanel(QGroupBox):
         item.setToolTip(f"уверенность распознавания: {turn.confidence:.0%}")
         self._list.addItem(item)
         self._list.scrollToBottom()
+
+    def _choose_destination(self) -> None:
+        """Ask where to save. A cancelled dialog asks for nothing.
+
+        Kept behind its own button: a modal dialog in the middle of a meeting is
+        exactly what the plain button exists to avoid.
+        """
+        suggested = settings.EXPORT_DIR / default_filename()
+        chosen, _filter = QFileDialog.getSaveFileName(
+            self, "Сохранить диалог", str(suggested), "Markdown (*.md)"
+        )
+        if chosen:
+            self.export_requested.emit(chosen)
 
     def show_exported(self, path: str, turns: int) -> None:
         """Say where the conversation went; the file name alone is not enough."""

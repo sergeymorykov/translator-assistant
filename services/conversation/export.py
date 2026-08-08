@@ -99,14 +99,18 @@ class ConversationExporter:
             self._bus.unsubscribe(self._subscription)
             self._subscription = None
 
-    def export(self) -> Path:
-        """Write the conversation and return where it went. Blocking."""
+    def export(self, path: Path | None = None) -> Path:
+        """Write the conversation and return where it went. Blocking.
+
+        Without a path it goes to the usual place under a generated name; the
+        user picking one is what the file dialog is for.
+        """
         turns = self._memory.transcript()
-        path = self._directory / default_filename()
-        self._directory.mkdir(parents=True, exist_ok=True)
-        path.write_text(render_markdown(turns), encoding="utf-8")
-        logger.info("Conversation exported to %s (%d turn(s))", path, len(turns))
-        return path
+        target = path if path is not None else self._directory / default_filename()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(render_markdown(turns), encoding="utf-8")
+        logger.info("Conversation exported to %s (%d turn(s))", target, len(turns))
+        return target
 
     async def _on_requested(self, event: ConversationExportRequested) -> None:
         """Save, and say where it went - or why it did not.
@@ -115,7 +119,7 @@ class ConversationExporter:
         for a thread hop the user would never notice.
         """
         try:
-            path = self.export()
+            path = self.export(Path(event.path) if event.path else None)
         except OSError as error:
             logger.warning("Could not export the conversation: %s", error)
             self._bus.publish(

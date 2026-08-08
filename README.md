@@ -247,10 +247,15 @@ spent in the same run.
 
 ## The conversation
 
-Every translated turn of both speakers is recorded. "Сохранить" in the log panel
-writes it to `conversations/` as Markdown, named so the files sort by date, and
-the panel says where it went. The directory is git-ignored: it is what was said
-in a meeting.
+Every turn of both speakers is recorded, including one whose translation failed —
+the original text is kept and the file says the translation was unavailable, so a
+degraded meeting still exports in full.
+
+"Сохранить" in the log panel writes it to `conversations/` as Markdown, named so
+the files sort by date, and the panel says where it went. The button next to it
+opens a save dialog instead; it is separate because a modal dialog in the middle
+of a meeting is what the plain button exists to avoid. The default directory is
+git-ignored: it is what was said in a meeting.
 
 Times in the file are offsets from the first turn, because events are stamped
 with a monotonic clock that has no calendar origin — and "seven minutes in" is

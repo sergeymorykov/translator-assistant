@@ -102,8 +102,7 @@
 - [x] Export to Markdown, with times relative to the start of the meeting
 - [x] The translation client is built at start-up: importing it takes 2.3 s of
       uninterruptible work, which used to freeze the interface on the first phrase
-- [ ] Choose where an export goes, instead of always the same directory
-- [ ] Recognized text of a turn that was never translated is not recorded
+- [x] Export either to the usual place in one click, or to a chosen file
 
 ## Phase 7 — Performance
 

@@ -187,6 +187,8 @@ async def test_skipped_translation_still_becomes_context(bus: EventBus) -> None:
     assert turn.source_text == "original english"
     assert turn.translated_text == "original english"
     assert not turn.is_translated
+    # And into the record, so an export of a degraded meeting is still complete.
+    assert memory.transcript() == (turn,)
 
 
 async def test_clearing_empties_the_window(bus: EventBus) -> None:

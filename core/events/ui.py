@@ -58,7 +58,13 @@ class ConversationClearRequested(Event):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ConversationExportRequested(Event):
-    """The user asked to save the conversation so far."""
+    """The user asked to save the conversation so far.
+
+    An empty ``path`` means the usual place under a generated name, which is the
+    one click a user wants in the middle of a meeting.
+    """
+
+    path: str = ""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
