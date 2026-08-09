@@ -52,6 +52,17 @@ class PrompterSpeedRequested(Event):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class AnswerToggleRequested(Event):
+    """The user switched suggested replies on or off.
+
+    Translation of what the other participant said is unaffected: the two are
+    separate offers, and only one of them puts words in the user's mouth.
+    """
+
+    enabled: bool
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class ConversationClearRequested(Event):
     """The user asked to clear the conversation log."""
 

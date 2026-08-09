@@ -22,9 +22,11 @@ from PySide6.QtWidgets import (
 
 from config import settings
 from core.event_bus import EventBus
+from core.events.answer import MeetingBriefChanged
 from core.events.base import PipelineId
 from core.events.prompter import PrompterReplayRequested, StopPlaybackRequested
 from core.events.ui import (
+    AnswerToggleRequested,
     ConversationClearRequested,
     ConversationExportRequested,
     DeviceSelectionRequested,
@@ -37,6 +39,8 @@ from core.events.ui import (
 from core.models.audio import AudioDeviceInfo
 from core.models.enums import AudioDeviceRole, PlaybackStopReason
 from ui.event_bridge import EventBridge
+from ui.panels.answer_panel import AnswerPanel
+from ui.panels.brief_panel import BriefPanel
 from ui.panels.conversation_panel import ConversationPanel
 from ui.panels.device_panel import DevicePanel
 from ui.panels.input_panel import InputPanel
@@ -63,6 +67,8 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(STYLESHEET)
 
         self._remote = RemotePanel()
+        self._answer = AnswerPanel()
+        self._brief = BriefPanel()
         self._prompter = PrompterPanel()
         self._conversation = ConversationPanel()
         self._devices = DevicePanel()
@@ -80,10 +86,13 @@ class MainWindow(QMainWindow):
     # -- layout ------------------------------------------------------------
 
     def _build_layout(self) -> QWidget:
+        # What they said, what to say back, and what you said yourself: the
+        # first two are the loop the meeting runs on, so they come first.
         conversation_area = QSplitter(Qt.Orientation.Horizontal)
         conversation_area.addWidget(self._remote)
+        conversation_area.addWidget(self._answer)
         conversation_area.addWidget(self._prompter)
-        conversation_area.setSizes([550, 550])
+        conversation_area.setSizes([420, 420, 360])
 
         lower = QSplitter(Qt.Orientation.Horizontal)
         lower.addWidget(self._conversation)
@@ -112,9 +121,9 @@ class MainWindow(QMainWindow):
         column = QWidget()
         layout = QVBoxLayout(column)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._brief, stretch=1)
         layout.addWidget(self._input)
         layout.addWidget(self._devices)
-        layout.addStretch(1)
         return column
 
     # -- wiring ------------------------------------------------------------
@@ -131,6 +140,8 @@ class MainWindow(QMainWindow):
         self._conversation.clear_requested.connect(self._request_clear)
         self._conversation.export_requested.connect(self._request_export)
         self._devices.device_selected.connect(self._request_device)
+        self._brief.brief_changed.connect(self._publish_brief)
+        self._answer.answers_toggled.connect(self._request_answers)
 
     def _connect_bridge(self) -> None:
         """Bus events become what is on screen."""
@@ -146,6 +157,9 @@ class MainWindow(QMainWindow):
         bridge.prompter_enabled_changed.connect(self._prompter.set_prompter_enabled)
         bridge.prompter_speed_changed.connect(self._prompter.set_speed)
         bridge.word_spoken.connect(self._prompter.highlight_word)
+        bridge.answer_pending.connect(self._answer.show_thinking)
+        bridge.answer_suggested.connect(self._answer.show_answer)
+        bridge.answer_declined.connect(self._answer.show_declined)
         bridge.turn_recorded.connect(self._conversation.add_turn)
         bridge.conversation_cleared.connect(self._on_conversation_cleared)
         bridge.conversation_exported.connect(self._conversation.show_exported)
@@ -184,6 +198,12 @@ class MainWindow(QMainWindow):
     def _request_prompter_speed(self, speed: float) -> None:
         self._bus.publish(PrompterSpeedRequested(pipeline=PipelineId.OUTBOUND, speed=speed))
 
+    def _publish_brief(self, brief: str) -> None:
+        self._bus.publish(MeetingBriefChanged(brief=brief))
+
+    def _request_answers(self, enabled: bool) -> None:
+        self._bus.publish(AnswerToggleRequested(pipeline=PipelineId.INBOUND, enabled=enabled))
+
     def _request_clear(self) -> None:
         self._bus.publish(ConversationClearRequested())
 
@@ -203,6 +223,7 @@ class MainWindow(QMainWindow):
     def _on_conversation_cleared(self) -> None:
         self._conversation.clear()
         self._remote.clear()
+        self._answer.clear()
         self._prompter.clear()
 
     def _on_error(self, source: str, message: str) -> None:

@@ -28,11 +28,16 @@ The application is **not** a machine translator.
 
 It is a real-time meeting assistant for a Russian-speaking Computer Science student communicating with an English-speaking person.
 
-The assistant has two equally important responsibilities:
+The assistant has three responsibilities:
 
 1. Help the user understand the remote participant by showing a Russian translation of English speech.
 
-2. Help the user speak English by:
+2. Help the user answer, by suggesting a reply to what was asked — in English to say
+   and in Russian to check — and speaking it into the headphones. The suggestion is
+   built from notes the user writes about the meeting beforehand: the topic, the
+   project names, the facts they expect to be asked about.
+
+3. Help the user speak English by:
    - translating Russian speech into natural academic English,
    - displaying the English sentence,
    - synthesizing high-quality English speech,
@@ -52,11 +57,22 @@ Yandex Telemost
   -> system audio capture (WASAPI loopback)
   -> voice activity detection
   -> speech recognition (English)
-  -> translation EN -> RU
-  -> Russian text on screen
+  -> translation EN -> RU            -> Russian text on screen
+  -> suggested reply (meeting notes) -> English and Russian on screen
+                                     -> streaming speech synthesis (English)
+                                     -> playback in the user headphones only
 ```
 
-This pipeline never synthesizes speech.
+The translation and the suggestion run at the same time, not one after the
+other: both start from the same recognized English and each costs the endpoint
+two to three seconds, so in turn the suggestion would arrive six seconds into a
+silence the user is expected to fill.
+
+A suggestion is offered and nothing more. The user reads it, decides whether it
+is true, and says it themselves. Nothing is sent to the meeting.
+
+Not every remote turn is a question. "Right, that makes sense" gets no
+suggestion, and the panel says so rather than inventing one.
 
 ### OUTBOUND — help the user speak (voice prompter)
 
@@ -87,6 +103,39 @@ If the remote participant starts speaking while the prompter is playing, playbac
 **Headphones are required.** The prompter is captured by the same loopback that records the
 meeting, so the inbound pipeline is muted while it speaks. Through open speakers the prompter
 would also reach the microphone and the application would start translating its own voice.
+
+That is not a theoretical warning. A run on this machine bound both the loopback
+and the output to the room speakers, which is what the defaults pick when the
+speakers come first: the phrase went out loud, the microphone heard it, and the
+outbound pipeline began translating and speaking the application's own voice
+back at itself within seconds. Bind both roles to the headphone endpoint.
+
+## Voice activity detection
+
+Speech is found with Silero, a small neural model, not by loudness:
+
+```bash
+pip install -e ".[vad]"
+```
+
+It runs on the ONNX runtime speech recognition already installs — no torch — and
+costs 0.11 ms per 32 ms block. Without it the application falls back to an energy
+detector and says so; that detector is measurably not good enough.
+
+Measured on the same signals. A quiet room, rebuilt from the one that caused the
+problem (rms 0.00058 with occasional bursts):
+
+| | quiet room | a real 2.1 s phrase |
+| --- | --- | --- |
+| energy | 9 bursts of "speech", 1 long enough to be recognized | 1 run, none long enough |
+| Silero | none | one continuous run, 1952 ms |
+
+Both halves matter. What the energy detector let through was handed to
+recognition, which invented "Продолжение следует..." from it — confidently, with
+a no-speech probability of 0.000, so no confidence threshold could have caught
+it. And what it did with real speech was chop it into fragments, which only
+became whole phrases because the segmenter waits 900 ms before deciding an
+utterance ended.
 
 ## Translation style
 
@@ -157,14 +206,35 @@ shows the recognized text unchanged rather than putting nonsense on screen.
 
 ### Latency
 
-Measured against the configured endpoint: **2.2-4.4 s per translation, median
-3.0 s**, which puts end-to-end at roughly 3.6 s and above the two-second target.
-Most of that is the endpoint, not the model — it also adds ~4200 tokens of its
-own system prompt to every request, and buffers the stream, so streaming
-delivers the text in about three chunks rather than continuously.
+Measured against the configured endpoint over repeated runs: **1.6-3.4 s per
+translation, median around 3.0 s**, which puts end-to-end well above the two
+second target. Three measurements say where that time is, and what is not worth
+trying:
 
-Nothing in the application caps this. A faster endpoint moves the number
-directly.
+| | |
+| --- | --- |
+| before the first delta | 2.8 s median — **92% of the reply** |
+| after the first delta | 0.24 s median, in about 4 chunks |
+| with vs without conversation context | 3.10 s vs 3.04 s — no difference |
+| first call of a session vs later ones | no penalty; the spread is just noise |
+
+So the endpoint is the latency, and the application cannot move it:
+
+- **Speaking the first sentence before the rest arrives** would save the 8% tail
+  at most, and nothing at all for a one sentence prompt, which is most of them.
+- **Caching the style prompt** would cache something that costs nothing; the
+  context is free, and the endpoint injects ~4200 tokens of its own anyway.
+- **Warming up the connection** was measured and there is nothing to warm: the
+  first call is not slower than the rest.
+
+A faster endpoint moves the number directly. Nothing else measured here does.
+
+What the application does do is refuse to wait forever. The HTTP client timeout
+bounds the gap between reads, not the length of a reply, so a stream that keeps
+trickling can run indefinitely — one was measured at **32 s**. Past
+`TRANSLATION_DEADLINE_S` the translation is abandoned and the recognized text is
+shown instead; a prompt that late is worse than none, and the pipeline queue is
+held for the whole of it.
 
 ## Speech synthesis
 
@@ -273,6 +343,7 @@ turns before the other's.
 
 ## Documents
 
+- `TESTING.md` — как проверить приложение живым голосом
 - `ARCHITECTURE.md` — architectural rules
 - `STYLE.md` — translation style
 - `ROADMAP.md` — development phases

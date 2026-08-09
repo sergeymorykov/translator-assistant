@@ -6,7 +6,7 @@ from audio.devices import DeviceRegistry
 from audio.playback import PrompterPlayback
 from audio.playback_gate import PlaybackGate
 from audio.segmenter import UtteranceSegmenter
-from audio.vad import EnergyVoiceActivityDetector, VoiceActivityDetector
+from audio.vad import EnergyVoiceActivityDetector, VoiceActivityDetector, create_detector
 
 __all__ = [
     "AudioBackend",
@@ -20,4 +20,5 @@ __all__ = [
     "PrompterPlayback",
     "UtteranceSegmenter",
     "VoiceActivityDetector",
+    "create_detector",
 ]

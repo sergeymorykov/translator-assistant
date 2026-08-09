@@ -35,11 +35,23 @@ less than two seconds.
 
 ## Two independent pipelines
 
-`PipelineId.INBOUND` — understand the remote participant:
+`PipelineId.INBOUND` — understand the remote participant, and answer them:
 
 ```
-system loopback -> VAD -> STT (en) -> translation EN->RU -> Russian text
+system loopback -> VAD -> STT (en) ┬-> translation EN->RU -> Russian text
+                                   └-> suggested reply    -> English and Russian text
+                                                          -> streaming TTS (en) -> headphones
 ```
+
+The two branches run concurrently. They are independent - both start from the
+recognized English - and each costs the endpoint seconds, so running them in
+turn would double the wait for a suggestion the user needs immediately.
+
+A suggested reply is content the application produced, not a translation of
+something a person said. It is therefore always offered and never sent: it is
+shown in both languages so the user can judge it, and spoken only into their
+headphones. The prompter that speaks it is the outbound one, because the words
+are what the user is about to say.
 
 `PipelineId.OUTBOUND` — voice prompter for the user:
 
@@ -134,6 +146,19 @@ loopback capture.
 
 The user is assumed to wear headphones. Through open speakers the prompter also reaches the
 microphone, and the outbound pipeline would translate the application's own voice.
+
+## Suggestions are grounded, never invented
+
+The model is given the meeting notes and the conversation so far, and told to
+answer only from them and to say plainly when they do not contain the answer.
+
+The reason is what the user does with a suggestion: they read it out loud as
+their own words. A fluent invention is worse than no suggestion at all, because
+it is the one failure they cannot catch by listening.
+
+Both languages come back from a single call. Generating the English and then
+translating it would be a second round trip, and the answer would arrive after
+the question had already been answered by the silence.
 
 ## Conversation context
 

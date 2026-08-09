@@ -15,6 +15,7 @@ import logging
 from PySide6.QtCore import QObject, Signal
 
 from core.event_bus import EventBus, OverflowPolicy, Subscription
+from core.events.answer import AnswerDeclined, AnswerRequested, AnswerSuggested
 from core.events.audio import AudioDevicesEnumerated
 from core.events.base import Event, PipelineId
 from core.events.conversation import (
@@ -68,6 +69,14 @@ class EventBridge(QObject):
     """English phrase for the user to say."""
     prompt_streaming = Signal(str)
     """Partial English phrase while the translator is still writing it."""
+
+    # Suggested replies to the other participant.
+    answer_pending = Signal(str)
+    """A reply is being worked out for the question just asked."""
+    answer_suggested = Signal(str, str)
+    """What to say back, in English and in Russian."""
+    answer_declined = Signal(str, bool)
+    """Why there is no suggestion, and whether that was a failure."""
 
     # Prompter playback.
     playback_started = Signal(str)
@@ -128,6 +137,9 @@ class EventBridge(QObject):
             subscribe(ConversationUpdated, self._on_turn, policy=_KEEP_ALL),
             subscribe(ConversationCleared, self._on_cleared, policy=_KEEP_ALL),
             subscribe(ConversationExported, self._on_exported, policy=_KEEP_ALL),
+            subscribe(AnswerRequested, self._on_answer_pending, policy=_KEEP_ALL),
+            subscribe(AnswerSuggested, self._on_answer_suggested, policy=_KEEP_ALL),
+            subscribe(AnswerDeclined, self._on_answer_declined, policy=_KEEP_ALL),
         ]
 
     def _attach_prompter(self) -> list[Subscription]:
@@ -196,6 +208,15 @@ class EventBridge(QObject):
 
     async def _on_exported(self, event: ConversationExported) -> None:
         self.conversation_exported.emit(event.path, event.turns)
+
+    async def _on_answer_pending(self, event: AnswerRequested) -> None:
+        self.answer_pending.emit(event.question)
+
+    async def _on_answer_suggested(self, event: AnswerSuggested) -> None:
+        self.answer_suggested.emit(event.answer.english, event.answer.russian)
+
+    async def _on_answer_declined(self, event: AnswerDeclined) -> None:
+        self.answer_declined.emit(event.reason, event.failed)
 
     async def _on_playback_started(self, event: PrompterPlaybackStarted) -> None:
         self.playback_started.emit(event.text)

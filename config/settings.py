@@ -86,8 +86,37 @@ TRANSLATION_MODEL = "claude-sonnet-4.6"
 # One utterance is short; this only bounds a runaway reply.
 TRANSLATION_MAX_TOKENS = 512
 
-# Measured latency was 2.2-4.4 s, so the timeout has to sit well above it.
+# Measured latency was 2.2-4.4 s, so the timeout has to sit well above it. This
+# one is the HTTP client's, which bounds the gap between reads rather than the
+# length of the whole reply.
 TRANSLATION_TIMEOUT_S = 20.0
+
+# The whole translation, first byte to last. The client timeout above cannot do
+# this: as long as pieces keep arriving, a stream can run indefinitely, and one
+# reply was measured here at 32 s. A prompt that late is worse than none - the
+# conversation has moved on, and the pipeline queue was held the whole time.
+# Typical replies are 1.6-3.4 s, so this leaves ample room before giving up.
+TRANSLATION_DEADLINE_S = 10.0
+
+# Suggested replies. The same endpoint as translation, so the same caveats
+# apply to the model name.
+ANSWER_MODEL = TRANSLATION_MODEL
+
+# Both languages of a short spoken reply, with room for the markers.
+ANSWER_MAX_TOKENS = 512
+
+# A suggestion is worth less the later it arrives, and the user is waiting to
+# speak. Shorter than the translation deadline on purpose: past this the
+# question has been answered by the silence.
+ANSWER_DEADLINE_S = 8.0
+
+# Whether the assistant offers replies at all. The user can switch it off during
+# a meeting; the translation of what was said keeps working either way.
+ANSWERS_ENABLED_BY_DEFAULT = True
+
+# How much of the meeting notes is sent. Generous - notes are written once and
+# cost little next to the endpoint's own injected prompt - but not unbounded.
+MEETING_BRIEF_MAX_CHARS = 4000
 
 # Speech recognition
 MIN_TRANSCRIPT_CONFIDENCE = 0.5
@@ -119,6 +148,19 @@ WHISPER_COMPUTE_TYPE = "auto"
 
 # Latency monitor
 LATENCY_SAMPLE_TTL_MS = 30000
+
+# Voice activity detection. "auto" uses Silero when it is installed and the
+# energy detector otherwise. Measured here on twelve seconds of a quiet room:
+# the energy detector reported fourteen bursts of speech, Silero none, never
+# exceeding a probability of 0.03. Loudness cannot tell a microphone's own hiss
+# from a person, and the bursts it let through made recognition invent phrases.
+VAD_ENGINE = "auto"
+
+# Speech has to be clear to start an utterance, and only not-clearly-over to
+# continue it, so a dip inside a word does not cut the phrase in half.
+VAD_SPEECH_THRESHOLD = 0.5
+
+VAD_CONTINUE_THRESHOLD = 0.35
 
 # Voice activity detection.
 # How long a pause may last before an utterance is considered finished. It is

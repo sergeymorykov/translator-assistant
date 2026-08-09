@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import struct
 import threading
+import time
 from types import TracebackType
 
 from audio.backend import AudioBackendError
@@ -51,6 +52,16 @@ def tone(frames: int, *, amplitude: int = 12000, sample_rate: int = RATE) -> Aud
     )
 
 
+_SILENCE_PACE_S = 0.02
+"""How fast the endless tail of silence is handed out.
+
+A real device paces its reads; without that the capture thread spins as fast as
+the processor allows and floods the bus, so nothing waiting on the bus to go
+quiet can ever finish. Only the tail is paced - the scripted blocks still come
+back at once, so tests that only care about those keep their speed.
+"""
+
+
 class FakeCaptureStream:
     """Hands out a scripted sequence of blocks, then silence forever."""
 
@@ -71,6 +82,7 @@ class FakeCaptureStream:
                 self.exhausted.set()
             return block
         self.exhausted.set()
+        time.sleep(_SILENCE_PACE_S)
         return silence(frames)
 
     def close(self) -> None:

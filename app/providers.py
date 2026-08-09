@@ -12,6 +12,8 @@ from dataclasses import dataclass
 
 from config import credentials, settings
 from core.models.enums import Language
+from services.answer.answer_provider import AnswerProvider
+from services.answer.claude_answerer import ClaudeAnswerProvider
 from services.preloadable import PreloadableProvider
 from services.simulation.scripted_input import ScriptedRecognizer
 from services.stt.mock_provider import MockSpeechToTextProvider
@@ -43,6 +45,8 @@ class Providers:
     outbound_stt: SpeechToTextProvider
     translator: TranslationProvider
     tts: TextToSpeechProvider
+    answerer: AnswerProvider | None = None
+    """None when replies cannot be suggested; the pipeline then only translates."""
     recognition_pool: WhisperModelPool | None = None
     inbound_script: ScriptedRecognizer | None = None
     """The same recognizer, when it also accepts typed phrases."""
@@ -69,12 +73,23 @@ class Providers:
             logger.warning("The voice could not be loaded; the prompter stays text only")
         if isinstance(self.translator, PreloadableProvider) and not await self.translator.preload():
             logger.warning("Translation is unavailable; the recognized text is what is shown")
+        await self._preload_answerer()
         return ready
+
+    async def _preload_answerer(self) -> None:
+        """Warm up suggestions, when they are available at all."""
+        answerer = self.answerer
+        if answerer is None:
+            return
+        if isinstance(answerer, PreloadableProvider) and not await answerer.preload():
+            logger.warning("Replies cannot be suggested; the conversation is still translated")
 
     async def aclose(self) -> None:
         """Release every engine."""
         for provider in (self.inbound_stt, self.outbound_stt, self.translator, self.tts):
             await provider.aclose()
+        if self.answerer is not None:
+            await self.answerer.aclose()
 
 
 def build_providers(
@@ -92,9 +107,10 @@ def build_providers(
     same way speech does, instead of bypassing it.
     """
     translator = _build_translator(translation, chunk_delay)
+    answerer = _build_answerer(translation)
     tts = _build_tts(engine if synthesis else _MOCK, chunk_delay)
     if not recognition:
-        return _replayed_providers(translator, tts, chunk_delay)
+        return _replayed_providers(translator, tts, answerer, chunk_delay)
 
     pool = WhisperModelPool(model or ModelSpec())
     inbound_scripted = ScriptedSpeechToTextProvider(
@@ -108,6 +124,7 @@ def build_providers(
         outbound_stt=outbound_scripted,
         translator=translator,
         tts=tts,
+        answerer=answerer,
         recognition_pool=pool,
         inbound_script=inbound_scripted,
         outbound_script=outbound_scripted,
@@ -129,6 +146,17 @@ def _build_translator(enabled: bool, chunk_delay: float) -> TranslationProvider:
         )
         return MockTranslationProvider(chunk_delay=chunk_delay)
     return ClaudeTranslationProvider()
+
+
+def _build_answerer(enabled: bool) -> AnswerProvider | None:
+    """Claude when it is configured, nothing otherwise.
+
+    Nothing rather than a mock: a suggested reply is read out loud by the user,
+    so a placeholder one would be worse than none at all.
+    """
+    if not enabled or not credentials.is_configured():
+        return None
+    return ClaudeAnswerProvider()
 
 
 def _build_tts(engine: str, chunk_delay: float) -> TextToSpeechProvider:
@@ -168,7 +196,10 @@ def _installed(package: str) -> bool:
 
 
 def _replayed_providers(
-    translator: TranslationProvider, tts: TextToSpeechProvider, chunk_delay: float
+    translator: TranslationProvider,
+    tts: TextToSpeechProvider,
+    answerer: AnswerProvider | None,
+    chunk_delay: float,
 ) -> Providers:
     """Engines that replay what they are told, for tests and demonstrations."""
     inbound = MockSpeechToTextProvider(Language.EN, chunk_delay=chunk_delay)
@@ -178,6 +209,7 @@ def _replayed_providers(
         outbound_stt=outbound,
         translator=translator,
         tts=tts,
+        answerer=answerer,
         inbound_script=inbound,
         outbound_script=outbound,
     )

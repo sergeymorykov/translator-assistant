@@ -44,6 +44,15 @@
 - [x] Adaptive voice activity detection
 - [x] Utterance segmentation with pre-roll and pause tolerance
 - [x] Echo gate: the prompter must not be heard as the other person
+- [x] Verified on real hardware: enumeration, loopback capture, both capture
+      threads and prompter playback all come up against a Realtek endpoint
+- [x] Choosing a device in the interface reopens the stream. It used to be
+      remembered and ignored, so the roles kept whatever the defaults picked —
+      the room speakers here, which is what made the prompter talk to itself
+- [ ] Idle loopback capture emits about 3.4 `data discontinuity` warnings per
+      second from `soundcard`, and none while audio is playing — WASAPI
+      reporting an idle render stream. Harmless, but it floods stderr and would
+      bury a real warning during a meeting.
 - [ ] Re-enumerate devices while running (hot plug)
 - [ ] Acoustic echo cancellation, so the meeting stays transcribed while the prompter speaks
 
@@ -59,10 +68,18 @@
 - [x] GPU support: pip-installed CUDA libraries registered for DLL search on Windows
 - [x] Model chosen by device (`large-v3-turbo` on GPU, `base` on CPU)
 - [x] VAD pause widened to 900 ms, so a phrase is not split mid-term
+- [x] Silero replaces the energy detector, behind the same protocol: a quiet
+      room went from 9 bursts of "speech" to none, and a real phrase from
+      fragments too short to recognize to one continuous run
+- [x] Recognition inventing "Продолжение следует..." from a quiet room is fixed
+      at the source — that audio no longer reaches it. A confidence threshold
+      was tried first and reverted: the invented text scored 0.887, with a
+      no-speech probability of 0.000
+- [ ] `VAD_SILENCE_TO_END_MS` is 900 ms because the energy detector fragmented
+      speech and the pause glued it back. Silero does not fragment it, so the
+      pause may now be shortened — the largest latency item the application owns
 - [ ] Re-recognize a phrase on demand when confidence is low
 - [ ] Prompt Whisper with the conversation context to improve terminology
-- [ ] Make VAD sensitivity adjustable: a noisy room currently produces
-      utterances from background sound
 
 ## Phase 4 — Translation
 
@@ -93,6 +110,23 @@
 - [ ] Measure the online engine the same way
 - [ ] Remember the tempo between sessions
 
+## Phase 9 — Suggested replies
+
+- [x] Notes about the meeting, written in the interface and sent with every
+      question — the conversation window only knows what was already said, which
+      at the start of a meeting is nothing
+- [x] A reply suggested for what the other participant asked, in English to say
+      and in Russian to check, from one call
+- [x] Suggestion and translation run concurrently, not in turn
+- [x] The reply is spoken by the existing prompter, with its highlighting, tempo,
+      replay and barge-in
+- [x] Nothing to answer is a normal outcome and is told apart from a failure
+- [ ] Measure how often the suggestion is actually usable in a real meeting.
+      Live against the endpoint it answered from the notes correctly and stayed
+      silent on a remark, but that is three questions, not a conversation
+- [ ] The notes are lost when the application closes
+- [ ] Suggestions are not recorded in the conversation log or the export
+
 ## Phase 6 — Conversation Manager
 
 - [x] The conversation is recorded as data, not as items in a list widget
@@ -106,8 +140,17 @@
 
 ## Phase 7 — Performance
 
-- [ ] Latency budget tuning
-- [ ] Model warm-up
+- [x] Measure where the translation latency is: 92% of it lands before the
+      first delta, and conversation context costs nothing
+- [x] Bound the whole reply, not just the gap between reads — one took 32 s
+- [x] Model warm-up: recognition, the voice and the translation client are all
+      built at start-up, behind an interface that is already usable
+- [x] Measured and rejected: sentence by sentence synthesis, prompt caching and
+      connection warm-up — none of them has anything to gain here
+- [ ] The 900 ms VAD pause is the largest remaining item the application owns;
+      shortening it split "computer science" in two, so it needs a better
+      segmenter rather than a smaller number
+- [ ] Queue and buffer tuning, once there is a meeting that stresses them
 
 ## Phase 8 — Packaging
 

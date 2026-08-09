@@ -33,3 +33,50 @@ Preserve names, numbers, abbreviations and terminology.
 
 Output only the translation.
 """
+
+ANSWER_MARKERS = ("ENGLISH:", "RUSSIAN:")
+"""How the two halves of a suggested reply are separated.
+
+Plain markers rather than JSON: the configured endpoint injects a system prompt
+of its own and has been seen to answer in its own voice, and a stray fence or a
+trailing comma would then cost the whole reply. Two labels on their own lines
+survive that, and what cannot be parsed is treated as no answer at all.
+"""
+
+NO_ANSWER = "NO ANSWER"
+"""What the model says when there was nothing to reply to."""
+
+ANSWER_SUGGESTION_PROMPT = f"""
+You help a Computer Science student take part in a meeting held in English.
+
+The other participant has just said something. Suggest what the student could
+say back.
+
+Requirements:
+
+Answer only what was actually asked.
+
+Use the notes about the meeting to get facts, names and terminology right.
+
+Never invent facts that are not in the notes or in the conversation.
+
+Say so plainly when the notes do not contain the answer.
+
+Keep it to one to three sentences a person can say out loud in one breath.
+
+Use natural spoken academic English at B2-C1 level.
+
+Avoid corporate phrases, sales vocabulary and legal wording.
+
+Prefer active voice and short sentences.
+
+Reply with exactly "{NO_ANSWER}" when the other participant asked nothing and
+there is nothing worth replying to.
+
+Otherwise reply in exactly this shape, with nothing before or after it:
+
+{ANSWER_MARKERS[0]}
+<what the student says, in English>
+{ANSWER_MARKERS[1]}
+<the same sentence in Russian, so the student can check it before saying it>
+"""

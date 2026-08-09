@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -52,11 +53,13 @@ class ClaudeTranslationProvider:
         model: str = settings.TRANSLATION_MODEL,
         max_tokens: int = settings.TRANSLATION_MAX_TOKENS,
         timeout: float = settings.TRANSLATION_TIMEOUT_S,
+        deadline: float = settings.TRANSLATION_DEADLINE_S,
         client: Any | None = None,
     ) -> None:
         self._model = model
         self._max_tokens = max_tokens
         self._timeout = timeout
+        self._deadline = deadline
         self._client = client
         self._closed = False
 
@@ -93,6 +96,7 @@ class ClaudeTranslationProvider:
         client = self._acquire()
         request = _user_prompt(text, target_language, context)
         parts: list[str] = []
+        started = time.perf_counter()
         try:
             async with client.messages.stream(
                 model=self._model,
@@ -101,6 +105,7 @@ class ClaudeTranslationProvider:
                 messages=[{"role": "user", "content": request}],
             ) as stream:
                 async for delta in stream.text_stream:
+                    self._check_deadline(started)
                     parts.append(delta)
                     yield delta
         except ProviderError:
@@ -121,6 +126,22 @@ class ClaudeTranslationProvider:
     def _guard(self) -> None:
         if self._closed:
             raise ProviderUnavailableError(ServiceKind.TRANSLATION, "provider is closed")
+
+    def _check_deadline(self, started: float) -> None:
+        """Give up on a reply that is taking longer than it is worth.
+
+        The client's own timeout bounds the gap between reads, not the length of
+        the whole reply, so a stream that keeps trickling can run for as long as
+        it likes; one was measured here at 32 s. Checking as each piece arrives
+        needs no cancellation of anything, which is what makes it safe to do
+        from inside a generator the consumer drives.
+        """
+        elapsed = time.perf_counter() - started
+        if elapsed > self._deadline:
+            raise ProviderError(
+                ServiceKind.TRANSLATION,
+                f"the translation took longer than {self._deadline:.0f} s",
+            )
 
     def _acquire(self) -> Any:
         """Build the client on first use, so a missing key is a runtime failure."""

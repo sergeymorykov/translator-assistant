@@ -23,6 +23,12 @@ gpu = [
     "nvidia-cublas-cu12",
     "nvidia-cudnn-cu12",
 ]
+vad = [
+    # Decides what speech sounds like rather than how loud it is. Without it a
+    # quiet room is reported as speech and recognition invents phrases from it.
+    # Runs on the ONNX runtime faster-whisper already installs; no torch.
+    "pysilero-vad>=3.0",
+]
 piper = [
     # The local voice of the prompter. Without it the prompter plays a tone and
     # the English text is still shown.
@@ -65,7 +71,7 @@ files = ["app", "config", "core", "main.py", "pipeline", "services", "tests", "u
 [[tool.mypy.overrides]]
 module = [
     "qasync.*", "soundcard.*", "faster_whisper.*", "ctranslate2.*",
-    "piper.*", "edge_tts.*", "av.*",
+    "piper.*", "edge_tts.*", "av.*", "pysilero_vad.*",
 ]
 ignore_missing_imports = true
 

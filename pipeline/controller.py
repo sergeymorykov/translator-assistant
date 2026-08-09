@@ -17,29 +17,29 @@ from uuid import UUID
 from config import settings
 from core.event_bus import EventBus, OverflowPolicy, Subscription
 from core.events.audio import SpeechStarted, UtteranceCaptured
-from core.events.base import PipelineId, new_correlation_id
+from core.events.base import PipelineId
 from core.events.conversation import ConversationContextChanged
 from core.events.prompter import PrompterReplayRequested, StopPlaybackRequested
-from core.events.system import (
-    PipelineStateChanged,
-    SessionStarted,
-    SessionStopped,
-    UtteranceCompleted,
-)
+from core.events.system import SessionStarted, SessionStopped
 from core.events.ui import (
+    AnswerToggleRequested,
     PrompterSpeedRequested,
     PrompterToggleRequested,
     StartSessionRequested,
     StopSessionRequested,
 )
 from core.logging_setup import log_context
+from core.models.answer import SuggestedAnswer
 from core.models.conversation import ConversationWindow
 from core.models.enums import PipelineState, PlaybackStopReason
 from core.models.health import ServiceKind
+from pipeline.answering import build_answering
 from pipeline.degradation import DegradationPolicy
+from pipeline.lifecycle import PipelineLifecycle
 from pipeline.prompter_session import PrompterSession
-from pipeline.state import PipelineStateMachine
-from pipeline.utterance import UtteranceProcessor
+from pipeline.utterance import Recognized, build_processors
+from services.answer.answer_provider import AnswerProvider
+from services.meeting import MeetingBrief
 from services.stt.stt_provider import SpeechToTextProvider
 from services.translation.translator import TranslationProvider
 from services.tts.tts_provider import TextToSpeechProvider
@@ -58,39 +58,41 @@ class PipelineController:
         outbound_stt: SpeechToTextProvider,
         translator: TranslationProvider,
         tts: TextToSpeechProvider,
+        answerer: AnswerProvider | None = None,
+        brief: MeetingBrief | None = None,
         prompter_enabled: bool = settings.PROMPTER_ENABLED_BY_DEFAULT,
         prompter_speed: float = settings.PROMPTER_SPEED,
+        answers_enabled: bool = settings.ANSWERS_ENABLED_BY_DEFAULT,
     ) -> None:
         self._bus = bus
         self._degradation = DegradationPolicy()
+        self._answering = build_answering(
+            bus,
+            answerer=answerer,
+            brief=brief,
+            degradation=self._degradation,
+            enabled=answers_enabled,
+        )
         self._prompter = PrompterSession(bus, enabled=prompter_enabled, speed=prompter_speed)
         self._context = ConversationWindow()
         self._subscriptions: list[Subscription] = []
-        self._states = {pid: PipelineStateMachine() for pid in PipelineId}
+        self._lifecycle = PipelineLifecycle(bus, self._degradation)
         self._queues: dict[PipelineId, asyncio.Queue[UtteranceCaptured]] = {}
         self._workers: dict[PipelineId, asyncio.Task[None]] = {}
-        self._processors = {
-            PipelineId.INBOUND: UtteranceProcessor(
-                bus,
-                stt=inbound_stt,
-                translator=translator,
-                tts=None,
-                degradation=self._degradation,
-            ),
-            PipelineId.OUTBOUND: UtteranceProcessor(
-                bus,
-                stt=outbound_stt,
-                translator=translator,
-                tts=tts,
-                degradation=self._degradation,
-            ),
-        }
+        self._processors = build_processors(
+            bus,
+            inbound_stt=inbound_stt,
+            outbound_stt=outbound_stt,
+            translator=translator,
+            tts=tts,
+            degradation=self._degradation,
+        )
 
     # -- introspection -----------------------------------------------------
 
     def state_of(self, pipeline: PipelineId) -> PipelineState:
         """Current lifecycle state of one pipeline."""
-        return self._states[pipeline].state
+        return self._lifecycle.state_of(pipeline)
 
     @property
     def prompter_enabled(self) -> bool:
@@ -123,6 +125,7 @@ class PipelineController:
             subscribe(PrompterReplayRequested, self._on_replay),
             subscribe(PrompterToggleRequested, self._on_prompter_toggle),
             subscribe(PrompterSpeedRequested, self._on_prompter_speed),
+            subscribe(AnswerToggleRequested, self._on_answer_toggle),
             subscribe(
                 ConversationContextChanged, self._on_context, policy=OverflowPolicy.UNBOUNDED
             ),
@@ -137,25 +140,25 @@ class PipelineController:
     async def start(self) -> None:
         """Start both pipelines and their queues."""
         for pipeline in PipelineId:
-            if self._states[pipeline].is_active:
+            if self._lifecycle.is_active(pipeline):
                 continue
-            self._transition(pipeline, PipelineState.STARTING)
+            self._lifecycle.transition(pipeline, PipelineState.STARTING)
             self._queues[pipeline] = asyncio.Queue()
             self._workers[pipeline] = asyncio.create_task(
                 self._run_queue(pipeline), name=f"pipeline:{pipeline.value}"
             )
-            self._transition(pipeline, PipelineState.RUNNING)
+            self._lifecycle.transition(pipeline, PipelineState.RUNNING)
         self._bus.publish(SessionStarted())
 
     async def stop(self) -> None:
         """Stop playback and both pipelines."""
         await self._prompter.cancel(PlaybackStopReason.SHUTDOWN)
         for pipeline in PipelineId:
-            if self._states[pipeline].state in (PipelineState.IDLE, PipelineState.STOPPED):
+            if self._lifecycle.is_settled(pipeline):
                 continue
-            self._transition(pipeline, PipelineState.STOPPING)
+            self._lifecycle.transition(pipeline, PipelineState.STOPPING)
             await self._shutdown_queue(pipeline)
-            self._transition(pipeline, PipelineState.STOPPED)
+            self._lifecycle.transition(pipeline, PipelineState.STOPPED)
         self._bus.publish(SessionStopped())
 
     async def _shutdown_queue(self, pipeline: PipelineId) -> None:
@@ -180,7 +183,7 @@ class PipelineController:
     async def _on_utterance(self, event: UtteranceCaptured) -> None:
         """Queue the utterance so that turns keep their order."""
         pipeline = event.pipeline
-        if pipeline is None or not self._states[pipeline].is_active:
+        if pipeline is None or not self._lifecycle.is_active(pipeline):
             return
         queue = self._queues.get(pipeline)
         if queue is not None:
@@ -216,6 +219,9 @@ class PipelineController:
     async def _on_prompter_speed(self, event: PrompterSpeedRequested) -> None:
         self._prompter.set_speed(event.speed, event.correlation_id)
 
+    async def _on_answer_toggle(self, event: AnswerToggleRequested) -> None:
+        self._answering.set_enabled(event.enabled)
+
     async def _on_context(self, event: ConversationContextChanged) -> None:
         self._context = event.window
 
@@ -243,17 +249,39 @@ class PipelineController:
         processor = self._processors[pipeline]
         recognized = await processor.recognize(event)
         if recognized is None or not recognized.text.strip():
-            self._finish(event.correlation_id, pipeline, succeeded=False)
+            self._lifecycle.finish(event.correlation_id, pipeline, succeeded=False)
             return
-        translated = await processor.translate(
+        cid = event.correlation_id
+        translated, answer = await self._understand(pipeline, recognized, cid)
+        spoken = translated if pipeline.uses_prompter else _english_of(answer)
+        if spoken is not None:
+            await self._prompt(spoken, correlation_id=cid)
+        self._lifecycle.finish(cid, pipeline, succeeded=translated is not None)
+
+    async def _understand(
+        self, pipeline: PipelineId, recognized: Recognized, correlation_id: UUID
+    ) -> tuple[str | None, SuggestedAnswer | None]:
+        """Translate what was said and, for the meeting, suggest a reply.
+
+        Together rather than one after the other: both start from the same
+        recognized text and each costs the endpoint two to three seconds, so in
+        turn the suggestion would arrive six seconds into a silence the user is
+        expected to fill.
+        """
+        translating = self._processors[pipeline].translate(
             recognized,
-            correlation_id=event.correlation_id,
+            correlation_id=correlation_id,
             pipeline=pipeline,
             context=self._context,
         )
-        if translated is not None and pipeline.uses_prompter:
-            await self._prompt(translated, correlation_id=event.correlation_id)
-        self._finish(event.correlation_id, pipeline, succeeded=translated is not None)
+        if pipeline.uses_prompter:
+            return await translating, None
+        return await asyncio.gather(
+            translating,
+            self._answering.suggest(
+                recognized.text, correlation_id=correlation_id, context=self._context
+            ),
+        )
 
     async def _prompt(self, text: str, *, correlation_id: UUID) -> None:
         """Offer the English phrase to the user, in text and possibly in voice."""
@@ -263,35 +291,10 @@ class PipelineController:
                 self._processors[PipelineId.OUTBOUND], text, correlation_id=correlation_id
             )
 
-    # -- state -------------------------------------------------------------
 
-    def _finish(self, correlation_id: UUID, pipeline: PipelineId, *, succeeded: bool) -> None:
-        self._bus.publish(
-            UtteranceCompleted(
-                correlation_id=correlation_id, pipeline=pipeline, succeeded=succeeded
-            )
-        )
-        self._sync_state(pipeline)
-
-    def _sync_state(self, pipeline: PipelineId) -> None:
-        """Reflect service health in the pipeline state."""
-        machine = self._states[pipeline]
-        if not machine.is_active:
-            return
-        target = PipelineState.RUNNING if self._degradation.all_healthy else PipelineState.DEGRADED
-        if target is not machine.state:
-            self._transition(pipeline, target)
-
-    def _transition(self, pipeline: PipelineId, target: PipelineState) -> None:
-        previous = self._states[pipeline].to(target)
-        self._bus.publish(
-            PipelineStateChanged(
-                correlation_id=new_correlation_id(),
-                pipeline=pipeline,
-                state=target,
-                previous_state=previous,
-            )
-        )
+def _english_of(answer: SuggestedAnswer | None) -> str | None:
+    """What the prompter would say, when a reply was suggested at all."""
+    return None if answer is None else answer.english
 
 
 __all__ = ["PipelineController"]

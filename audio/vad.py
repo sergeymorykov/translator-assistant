@@ -12,10 +12,14 @@ how far above it the signal is.
 
 from __future__ import annotations
 
+import logging
 from typing import Protocol, runtime_checkable
 
 from audio.conversion import rms
+from config import settings
 from core.models.audio import AudioFrame
+
+logger = logging.getLogger(__name__)
 
 
 @runtime_checkable
@@ -29,6 +33,31 @@ class VoiceActivityDetector(Protocol):
     def reset(self) -> None:
         """Forget the accumulated state, e.g. after switching device."""
         ...
+
+
+def create_detector(engine: str = settings.VAD_ENGINE) -> VoiceActivityDetector:
+    """The detector to listen with.
+
+    Silero when it is available, because loudness alone cannot tell a quiet
+    room from a person and the energy detector below lets a microphone's own
+    hiss through as speech. The energy detector remains the fallback: without a
+    detector at all there is no pipeline, and a poor one still beats none.
+    """
+    if engine == "energy":
+        return EnergyVoiceActivityDetector()
+    try:
+        from audio.silero_vad import SileroVoiceActivityDetector
+
+        return SileroVoiceActivityDetector()
+    except Exception as error:
+        if engine != "auto":
+            raise
+        logger.warning(
+            "Silero is unavailable (%s); falling back to the energy detector, which "
+            'reports quiet rooms as speech. Install it with pip install -e ".[vad]"',
+            error,
+        )
+        return EnergyVoiceActivityDetector()
 
 
 class EnergyVoiceActivityDetector:

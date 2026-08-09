@@ -224,6 +224,31 @@ class UtteranceProcessor:
         )
 
 
+def build_processors(
+    bus: EventBus,
+    *,
+    inbound_stt: SpeechToTextProvider,
+    outbound_stt: SpeechToTextProvider,
+    translator: TranslationProvider,
+    tts: TextToSpeechProvider,
+    degradation: DegradationPolicy,
+) -> dict[PipelineId, UtteranceProcessor]:
+    """One processor per pipeline.
+
+    Only the outbound one is given a voice: understanding the other participant
+    never synthesizes anything. A reply suggested for them is spoken through the
+    outbound processor, because it is the user who will say it.
+    """
+    return {
+        PipelineId.INBOUND: UtteranceProcessor(
+            bus, stt=inbound_stt, translator=translator, tts=None, degradation=degradation
+        ),
+        PipelineId.OUTBOUND: UtteranceProcessor(
+            bus, stt=outbound_stt, translator=translator, tts=tts, degradation=degradation
+        ),
+    }
+
+
 def _require_pipeline(pipeline: PipelineId | None) -> PipelineId:
     """Utterances always belong to a pipeline."""
     if pipeline is None:
