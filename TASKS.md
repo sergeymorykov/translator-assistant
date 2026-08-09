@@ -49,6 +49,21 @@
 - [x] Choosing a device in the interface reopens the stream. It used to be
       remembered and ignored, so the roles kept whatever the defaults picked —
       the room speakers here, which is what made the prompter talk to itself
+- [x] The prompter is heard in both ears. A mono block handed to a stereo device
+      filled the first channel and left the other silent
+- [x] The gate holds for the whole phrase, not until synthesis ends. Timing
+      playback by the sound made those two moments seconds apart, and the
+      "safety net" that reopened on synthesis put the prompter's own words into
+      the conversation as the other participant's questions
+- [x] The playback queue is sized by time, not by blocks. At 256 blocks it held
+      ten seconds, and a thirteen second suggested answer lost its tail: dozens
+      of blocks dropped and the prompter stopped mid-sentence
+- [x] An apostrophe survives the end of playback. Qt decides between markup and
+      plain text by looking for tags, so an escaped phrase with nothing
+      highlighted showed "I&#x27;m" instead of "I'm"
+- [x] A transcript scoring below `MIN_TRANSCRIPT_CONFIDENCE` is discarded. A
+      quiet loopback produced "You" at 43% and it was recorded as the other
+      participant; real speech in the same runs scored 62 to 92
 - [ ] Idle loopback capture emits about 3.4 `data discontinuity` warnings per
       second from `soundcard`, and none while audio is playing — WASAPI
       reporting an idle render stream. Harmless, but it floods stderr and would
@@ -121,6 +136,24 @@
 - [x] The reply is spoken by the existing prompter, with its highlighting, tempo,
       replay and barge-in
 - [x] Nothing to answer is a normal outcome and is told apart from a failure
+- [x] The microphone is off by default. With it open the application heard the
+      user reading a suggestion out loud, translated them back to themselves and
+      drove the endpoint to a 47 second round trip
+- [x] One panel for the answer instead of two: the suggested reply and the
+      phrase the prompter speaks were always the same English sentence
+- [x] Automatic barge-in is off. The loopback captures the very headphones the
+      prompter plays into, so its own voice cut phrases off after 0.4 s with
+      nobody speaking; the stop button does the same thing and is never wrong
+- [x] The meeting notes hold 6000 characters
+- [x] A long answer scrolls instead of being cut off at the bottom
+- [x] The log keeps both the turn and the reply suggested for it, with a switch
+      between the two views, and the export carries both
+- [x] Measured a faster model for suggestions: `claude-haiku-4.5` is 2786 ms
+      median against sonnet's 4100, and its three answers were grounded in the
+      notes. Kept sonnet as the default — three questions do not establish equal
+      accuracy, and accuracy was the stated priority. `ANSWER_MODEL` switches it
+- [ ] Check the user's pronunciation against the suggested answer — the other
+      thing the microphone could be for, and the only reason to open it
 - [ ] Measure how often the suggestion is actually usable in a real meeting.
       Live against the endpoint it answered from the notes correctly and stayed
       silent on a remark, but that is three questions, not a conversation

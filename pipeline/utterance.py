@@ -10,6 +10,7 @@ import logging
 from dataclasses import dataclass
 from uuid import UUID
 
+from config import settings
 from core.event_bus import EventBus
 from core.events.audio import UtteranceCaptured
 from core.events.base import PipelineId
@@ -20,6 +21,7 @@ from core.events.translation import (
     TranslationSkipped,
     TranslationStarted,
 )
+from core.logging_setup import log_context
 from core.models.conversation import ConversationWindow
 from core.models.health import ServiceKind
 from pipeline.degradation import DegradationPolicy
@@ -53,10 +55,12 @@ class UtteranceProcessor:
         translator: TranslationProvider,
         tts: TextToSpeechProvider | None,
         degradation: DegradationPolicy,
+        min_confidence: float = settings.MIN_TRANSCRIPT_CONFIDENCE,
     ) -> None:
         self._bus = bus
         self._stt = stt
         self._translator = translator
+        self._min_confidence = min_confidence
         self._degradation = degradation
         self._degrade = FailureReporter(bus, degradation).report
         """Every stage degrades the same way, so it is the reporter's own method."""
@@ -76,7 +80,7 @@ class UtteranceProcessor:
         except ProviderError as error:
             self._degrade(ServiceKind.STT, error, correlation_id=cid, pipeline=pipeline)
             return None
-        if final is None:
+        if final is None or not self._is_trustworthy(final, cid, pipeline):
             return None
         self._degradation.on_success(ServiceKind.STT)
         self._bus.publish(
@@ -90,6 +94,28 @@ class UtteranceProcessor:
             )
         )
         return final
+
+    def _is_trustworthy(self, final: Recognized, cid: UUID, pipeline: PipelineId) -> bool:
+        """Whether the transcript is worth acting on.
+
+        A quiet loopback made recognition produce "You" and it was recorded as
+        something the other participant said. It scored 43%, where real speech
+        in the same runs scored 62 to 92, so the threshold separates them - with
+        less margin than is comfortable, which is why it is a setting.
+
+        This catches one kind of invention, not all of them: the same recognizer
+        also produces "Продолжение следует..." from silence and scores it 89%,
+        confidently. Only keeping silence away from it deals with that.
+        """
+        if final.confidence >= self._min_confidence:
+            return True
+        logger.info(
+            "Discarding a transcript scored %.0f%%: %r",
+            final.confidence * 100,
+            final.text[:60],
+            extra=log_context(pipeline=pipeline, correlation_id=cid),
+        )
+        return False
 
     async def _stream_transcript(
         self, event: UtteranceCaptured, cid: UUID, pipeline: PipelineId

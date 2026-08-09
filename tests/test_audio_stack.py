@@ -20,12 +20,50 @@ def two_of_each() -> tuple[AudioDeviceInfo, ...]:
     )
 
 
-async def started(bus: EventBus) -> tuple[AudioStack, FakeAudioBackend]:
+async def started(bus: EventBus, *, microphone: bool = True) -> tuple[AudioStack, FakeAudioBackend]:
     backend = FakeAudioBackend(devices=two_of_each())
-    stack = AudioStack(bus, backend)
+    stack = AudioStack(bus, backend, listening_to_microphone=microphone)
     stack.start()
     await bus.drain()
     return stack, backend
+
+
+async def test_the_microphone_is_not_opened_unless_asked_for(bus: EventBus) -> None:
+    """Its resting state is closed: open, it hears the user read a suggestion."""
+    stack, _ = await started(bus, microphone=False)
+
+    assert not stack.captures[PipelineId.OUTBOUND].is_running
+    assert stack.captures[PipelineId.INBOUND].is_running, "the meeting is still listened to"
+    stack.stop()
+
+
+async def test_the_microphone_can_be_switched_on_and_off(bus: EventBus) -> None:
+    from core.events.ui import MicrophoneMuteToggled
+
+    stack, _ = await started(bus, microphone=False)
+
+    bus.publish(MicrophoneMuteToggled(muted=False))
+    await bus.drain()
+    listening = stack.captures[PipelineId.OUTBOUND].is_running
+
+    bus.publish(MicrophoneMuteToggled(muted=True))
+    await bus.drain()
+
+    assert listening
+    assert not stack.captures[PipelineId.OUTBOUND].is_running
+    stack.stop()
+
+
+async def test_picking_a_microphone_does_not_start_listening(bus: EventBus) -> None:
+    """Choosing which one to use is not the same as agreeing to be heard."""
+    stack, _ = await started(bus, microphone=False)
+    wanted = the_other(stack, AudioDeviceRole.MICROPHONE)
+
+    bus.publish(DeviceSelectionRequested(role=AudioDeviceRole.MICROPHONE, device=wanted))
+    await bus.drain()
+
+    assert not stack.captures[PipelineId.OUTBOUND].is_running
+    stack.stop()
 
 
 def the_other(stack: AudioStack, role: AudioDeviceRole) -> AudioDeviceInfo:

@@ -19,9 +19,11 @@ from audio.playback import PrompterPlayback
 from audio.playback_gate import PlaybackGate
 from audio.segmenter import UtteranceSegmenter
 from audio.vad import create_detector
+from config import settings
 from core.event_bus import EventBus, OverflowPolicy, Subscription
 from core.events.audio import AudioDeviceSelected
 from core.events.base import PipelineId
+from core.events.ui import MicrophoneMuteToggled
 from core.models.enums import AudioDeviceRole
 
 logger = logging.getLogger(__name__)
@@ -38,7 +40,9 @@ class AudioStack:
     segmenters: dict[PipelineId, UtteranceSegmenter] = field(init=False)
     playback: PrompterPlayback = field(init=False)
     gate: PlaybackGate = field(init=False)
-    subscription: Subscription | None = field(init=False, default=None)
+    subscriptions: list[Subscription] = field(init=False, default_factory=list)
+    listening_to_microphone: bool = settings.MICROPHONE_ENABLED_BY_DEFAULT
+    """Whether the user's own voice is an input at all. Off by default."""
 
     def __post_init__(self) -> None:
         self.registry = DeviceRegistry(self.bus, self.backend)
@@ -70,16 +74,20 @@ class AudioStack:
         for segmenter in self.segmenters.values():
             segmenter.start()
         self._warn_if_prompter_is_audible_to_itself()
-        started = [self._start_capture(pipeline) for pipeline in PipelineId]
+        started = [
+            self._start_capture(pipeline)
+            for pipeline in PipelineId
+            if pipeline is not PipelineId.OUTBOUND or self.listening_to_microphone
+        ]
         started.append(self._start_playback())
         self._follow_selection()
         return any(started)
 
     def stop(self) -> None:
         """Close every device and stop every thread."""
-        if self.subscription is not None:
-            self.bus.unsubscribe(self.subscription)
-            self.subscription = None
+        for subscription in self.subscriptions:
+            self.bus.unsubscribe(subscription)
+        self.subscriptions.clear()
         self.playback.stop()
         for capture in self.captures.values():
             capture.stop()
@@ -89,11 +97,30 @@ class AudioStack:
         self.registry.stop()
 
     def _follow_selection(self) -> None:
-        """Act on a device the user picks, rather than only remembering it."""
-        if self.subscription is None:
-            self.subscription = self.bus.subscribe(
-                AudioDeviceSelected, self._on_selected, policy=OverflowPolicy.UNBOUNDED
-            )
+        """Act on what the user picks, rather than only remembering it."""
+        if self.subscriptions:
+            return
+        keep = OverflowPolicy.UNBOUNDED
+        self.subscriptions = [
+            self.bus.subscribe(AudioDeviceSelected, self._on_selected, policy=keep),
+            self.bus.subscribe(MicrophoneMuteToggled, self._on_microphone, policy=keep),
+        ]
+
+    async def _on_microphone(self, event: MicrophoneMuteToggled) -> None:
+        """Open or close the microphone, which is the user's own voice.
+
+        Muted is the resting state: with it open the application hears the user
+        reading a suggestion out loud and starts translating them back to
+        themselves.
+        """
+        self.listening_to_microphone = not event.muted
+        if self.listening_to_microphone:
+            self._start_capture(PipelineId.OUTBOUND)
+            return
+        self.captures[PipelineId.OUTBOUND].stop()
+        self.segmenters[PipelineId.OUTBOUND].stop()
+        self.segmenters[PipelineId.OUTBOUND].start()
+        logger.info("The microphone is muted; only the meeting is listened to")
 
     async def _on_selected(self, event: AudioDeviceSelected) -> None:
         """Reopen the stream a role uses, so choosing a device takes effect.
@@ -115,6 +142,9 @@ class AudioStack:
     def _reopen_capture(self, pipeline: PipelineId, event: AudioDeviceSelected) -> None:
         """Point one pipeline at a different device, forgetting the old stream."""
         if self.captures[pipeline].device == event.device:
+            return
+        if pipeline is PipelineId.OUTBOUND and not self.listening_to_microphone:
+            # Picking which microphone to use must not start listening to it.
             return
         logger.info("Switching %s to %r", pipeline.value, event.device.name)
         self.captures[pipeline].stop()

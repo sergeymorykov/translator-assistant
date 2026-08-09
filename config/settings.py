@@ -32,6 +32,27 @@ AUDIO_CHANNELS = 1
 # Prompter
 PROMPTER_ENABLED_BY_DEFAULT = True
 
+# Whether the application listens to the user's own microphone.
+#
+# Off by default, and the reason is what happens when it is on: the microphone
+# hears the user reading the suggested answer out loud, recognition transcribes
+# it, translation translates it, and the prompter speaks the result - which the
+# microphone hears again. Observed live, it filled the log with the user's own
+# voice, produced invented phrases from silence, and drove the endpoint to a
+# 47 second round trip.
+#
+# Nothing in the assistant's main job needs it: the questions come from the
+# meeting, and the answers are read by the user, not by the application.
+MICROPHONE_ENABLED_BY_DEFAULT = False
+
+# Whether remote speech interrupts the prompter automatically.
+#
+# Off by default. The prompter plays into the headphones, and the same
+# headphones are what the loopback captures, so its own voice comes back as the
+# other participant talking - measured live, it cut phrases off after 0.4 s with
+# nobody speaking. The stop button is the reliable version of the same thing.
+BARGE_IN_ENABLED = False
+
 # Speech synthesis. "auto" prefers the local engine, then the network one, then
 # the mock. Piper is preferred because it is local: the translation endpoint
 # already spends the whole latency budget, so the prompter must not add a
@@ -116,9 +137,13 @@ ANSWERS_ENABLED_BY_DEFAULT = True
 
 # How much of the meeting notes is sent. Generous - notes are written once and
 # cost little next to the endpoint's own injected prompt - but not unbounded.
-MEETING_BRIEF_MAX_CHARS = 4000
+MEETING_BRIEF_MAX_CHARS = 6000
 
-# Speech recognition
+# Speech recognition. A transcript scoring below this is discarded rather than
+# acted on: a quiet loopback produced "You" at 43%, and it was recorded as
+# something the other participant said. Real speech in the same runs scored 62
+# to 92, so the margin is real but not large - lower this if phrases you did say
+# start disappearing.
 MIN_TRANSCRIPT_CONFIDENCE = 0.5
 
 # Whisper. Measured here on noisy synthesized speech, GPU float16 unless noted:

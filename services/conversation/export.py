@@ -51,7 +51,19 @@ def render_markdown(turns: tuple[ConversationTurn, ...]) -> str:
         else:
             lines.append("> _перевод недоступен_")
         lines.append("")
+        lines.extend(_answer_lines(turn))
     return "\n".join(lines)
+
+
+def _answer_lines(turn: ConversationTurn) -> list[str]:
+    """The reply that was suggested, when one was.
+
+    Kept in the file because after a meeting the useful record is often not the
+    question but what was offered as an answer to it.
+    """
+    if turn.answer is None:
+        return []
+    return [f"**Предложенный ответ:** {turn.answer.english}", "", f"> {turn.answer.russian}", ""]
 
 
 def _offset(seconds: float) -> str:

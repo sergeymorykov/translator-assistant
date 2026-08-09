@@ -10,8 +10,9 @@ from collections.abc import Iterable
 from functools import partial
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QComboBox, QFormLayout, QGroupBox, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QFormLayout, QGroupBox, QWidget
 
+from config import settings
 from core.models.audio import AudioDeviceInfo
 from core.models.enums import AudioDeviceRole
 
@@ -28,6 +29,7 @@ class DevicePanel(QGroupBox):
     """One combo box per audio role."""
 
     device_selected = Signal(object, object)
+    microphone_toggled = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("Аудиоустройства", parent)
@@ -40,6 +42,15 @@ class DevicePanel(QGroupBox):
             box.activated.connect(partial(self._on_activated, role))
             self._boxes[role] = box
             layout.addRow(_ROLE_LABEL[role], box)
+
+        self._listening = QCheckBox("Слушать мой микрофон")
+        self._listening.setChecked(settings.MICROPHONE_ENABLED_BY_DEFAULT)
+        self._listening.setToolTip(
+            "Переводить и вашу речь тоже. Выключено по умолчанию: иначе программа "
+            "слышит, как вы читаете подсказку вслух, и переводит вас самому себе."
+        )
+        self._listening.toggled.connect(self.microphone_toggled)
+        layout.addRow("", self._listening)
 
     def show_devices(self, devices: Iterable[AudioDeviceInfo]) -> None:
         """Fill each role with the devices that can serve it."""

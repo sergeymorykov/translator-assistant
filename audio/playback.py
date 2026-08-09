@@ -26,7 +26,17 @@ from core.models.health import ServiceHealth, ServiceKind
 
 logger = logging.getLogger(__name__)
 
-_QUEUE_LIMIT = 256
+_QUEUE_SECONDS = 60.0
+"""How much unplayed audio the queue may hold.
+
+Sized by time rather than by blocks. A local voice hands over a whole phrase at
+once, so the queue has to hold all of it: at 256 blocks of 40 ms it held ten
+seconds, and a suggested answer of thirteen seconds lost its tail - dozens of
+blocks dropped, and the phrase came out truncated. A minute of audio is a
+megabyte and a half, which is nothing, and no phrase is that long.
+"""
+
+_QUEUE_LIMIT = int(_QUEUE_SECONDS * 1000 / settings.TTS_CHUNK_MS)
 
 
 class PrompterPlayback:

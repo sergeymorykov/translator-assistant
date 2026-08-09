@@ -19,6 +19,7 @@ from core.events.prompter import (
     PlaybackCancelled,
     PrompterPlaybackFinished,
     PrompterPlaybackStarted,
+    SpeechSynthesisCompleted,
 )
 from core.models.audio import AudioFrame
 from core.models.enums import PlaybackStopReason
@@ -79,6 +80,41 @@ async def test_the_gate_reopens_after_a_cancelled_phrase(bus: EventBus) -> None:
     )
     await bus.drain()
     assert gate.is_open
+
+
+async def test_the_gate_holds_until_the_sound_ends_not_the_synthesis(bus: EventBus) -> None:
+    """A local voice generates a four second phrase in a quarter of a second.
+
+    Reopening when synthesis ended left three and a half seconds of the prompter
+    talking into an open gate, and every word of it was recorded as the other
+    participant asking something. Observed in a real meeting.
+    """
+    gate = PlaybackGate(bus)
+    gate.start()
+    bus.publish(PrompterPlaybackStarted(pipeline=PipelineId.OUTBOUND, text="a long phrase"))
+    await bus.drain()
+
+    bus.publish(
+        SpeechSynthesisCompleted(
+            pipeline=PipelineId.OUTBOUND, duration_ms=4000.0, chunk_count=100
+        )
+    )
+    await bus.drain()
+
+    assert gate.is_echoing, "the phrase is still being heard"
+    gate.stop()
+
+
+def test_the_queue_holds_a_whole_phrase() -> None:
+    """A local voice hands over the phrase at once, so it must all fit.
+
+    At ten seconds a thirteen second answer lost its tail: dozens of blocks
+    dropped and the prompter stopped mid-sentence.
+    """
+    from audio.playback import _QUEUE_LIMIT
+    from config import settings
+
+    assert _QUEUE_LIMIT * settings.TTS_CHUNK_MS / 1000 >= 30.0
 
 
 async def test_the_tail_keeps_the_gate_closed_briefly(bus: EventBus) -> None:

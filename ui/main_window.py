@@ -30,6 +30,7 @@ from core.events.ui import (
     ConversationClearRequested,
     ConversationExportRequested,
     DeviceSelectionRequested,
+    MicrophoneMuteToggled,
     PrompterSpeedRequested,
     PrompterToggleRequested,
     SimulatedUtteranceRequested,
@@ -44,7 +45,6 @@ from ui.panels.brief_panel import BriefPanel
 from ui.panels.conversation_panel import ConversationPanel
 from ui.panels.device_panel import DevicePanel
 from ui.panels.input_panel import InputPanel
-from ui.panels.prompter_panel import PrompterPanel
 from ui.panels.remote_panel import RemotePanel
 from ui.panels.status_panel import StatusPanel
 from ui.theme import STYLESHEET
@@ -69,7 +69,6 @@ class MainWindow(QMainWindow):
         self._remote = RemotePanel()
         self._answer = AnswerPanel()
         self._brief = BriefPanel()
-        self._prompter = PrompterPanel()
         self._conversation = ConversationPanel()
         self._devices = DevicePanel()
         self._input = InputPanel()
@@ -86,13 +85,13 @@ class MainWindow(QMainWindow):
     # -- layout ------------------------------------------------------------
 
     def _build_layout(self) -> QWidget:
-        # What they said, what to say back, and what you said yourself: the
-        # first two are the loop the meeting runs on, so they come first.
+        # What they said and what to say back. One panel for the answer, not
+        # two: the suggested reply and the phrase the prompter speaks are the
+        # same English sentence, and two copies read as two different answers.
         conversation_area = QSplitter(Qt.Orientation.Horizontal)
         conversation_area.addWidget(self._remote)
         conversation_area.addWidget(self._answer)
-        conversation_area.addWidget(self._prompter)
-        conversation_area.setSizes([420, 420, 360])
+        conversation_area.setSizes([520, 620])
 
         lower = QSplitter(Qt.Orientation.Horizontal)
         lower.addWidget(self._conversation)
@@ -133,13 +132,14 @@ class MainWindow(QMainWindow):
         self._start.clicked.connect(self._request_start)
         self._stop.clicked.connect(self._request_stop)
         self._input.utterance_requested.connect(self._request_utterance)
-        self._prompter.replay_requested.connect(self._request_replay)
-        self._prompter.stop_requested.connect(self._request_stop_playback)
-        self._prompter.prompter_toggled.connect(self._request_prompter_toggle)
-        self._prompter.speed_requested.connect(self._request_prompter_speed)
+        self._answer.replay_requested.connect(self._request_replay)
+        self._answer.stop_requested.connect(self._request_stop_playback)
+        self._answer.prompter_toggled.connect(self._request_prompter_toggle)
+        self._answer.speed_requested.connect(self._request_prompter_speed)
         self._conversation.clear_requested.connect(self._request_clear)
         self._conversation.export_requested.connect(self._request_export)
         self._devices.device_selected.connect(self._request_device)
+        self._devices.microphone_toggled.connect(self._request_microphone)
         self._brief.brief_changed.connect(self._publish_brief)
         self._answer.answers_toggled.connect(self._request_answers)
 
@@ -148,19 +148,20 @@ class MainWindow(QMainWindow):
         bridge = self._bridge
         bridge.remote_heard.connect(self._remote.show_heard)
         bridge.remote_understood.connect(self._remote.show_translation)
-        bridge.local_heard.connect(self._prompter.show_heard)
-        bridge.prompt_streaming.connect(self._prompter.show_streaming_prompt)
-        bridge.prompt_ready.connect(self._prompter.show_prompt)
-        bridge.playback_started.connect(self._prompter.show_playing)
-        bridge.playback_finished.connect(self._prompter.show_finished)
-        bridge.playback_cancelled.connect(self._prompter.show_cancelled)
-        bridge.prompter_enabled_changed.connect(self._prompter.set_prompter_enabled)
-        bridge.prompter_speed_changed.connect(self._prompter.set_speed)
-        bridge.word_spoken.connect(self._prompter.highlight_word)
+        bridge.local_heard.connect(self._answer.show_heard)
+        bridge.prompt_streaming.connect(self._answer.show_streaming_prompt)
+        bridge.prompt_ready.connect(self._answer.show_prompt)
+        bridge.playback_started.connect(self._answer.show_playing)
+        bridge.playback_finished.connect(self._answer.show_finished)
+        bridge.playback_cancelled.connect(self._answer.show_cancelled)
+        bridge.prompter_enabled_changed.connect(self._answer.set_prompter_enabled)
+        bridge.prompter_speed_changed.connect(self._answer.set_speed)
+        bridge.word_spoken.connect(self._answer.highlight_word)
         bridge.answer_pending.connect(self._answer.show_thinking)
         bridge.answer_suggested.connect(self._answer.show_answer)
         bridge.answer_declined.connect(self._answer.show_declined)
         bridge.turn_recorded.connect(self._conversation.add_turn)
+        bridge.turn_updated.connect(self._conversation.update_turn)
         bridge.conversation_cleared.connect(self._on_conversation_cleared)
         bridge.conversation_exported.connect(self._conversation.show_exported)
         bridge.session_running.connect(self._set_running)
@@ -198,6 +199,9 @@ class MainWindow(QMainWindow):
     def _request_prompter_speed(self, speed: float) -> None:
         self._bus.publish(PrompterSpeedRequested(pipeline=PipelineId.OUTBOUND, speed=speed))
 
+    def _request_microphone(self, listening: bool) -> None:
+        self._bus.publish(MicrophoneMuteToggled(muted=not listening))
+
     def _publish_brief(self, brief: str) -> None:
         self._bus.publish(MeetingBriefChanged(brief=brief))
 
@@ -224,7 +228,6 @@ class MainWindow(QMainWindow):
         self._conversation.clear()
         self._remote.clear()
         self._answer.clear()
-        self._prompter.clear()
 
     def _on_error(self, source: str, message: str) -> None:
         self.statusBar().showMessage(f"{source}: {message}", 8000)

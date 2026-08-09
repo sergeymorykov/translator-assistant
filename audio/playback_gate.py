@@ -11,6 +11,14 @@ said, poisoning the conversation log and the translation context.
 
 The gate closes the inbound pipeline while the prompter is audible, plus a
 short tail because loopback lags behind playback.
+
+Only playback ending reopens it. Synthesis ending used to as well, as a safety
+net for a missed playback event - harmless while the two happened at the same
+moment, and the cause of exactly the fault above once playback started being
+timed by the sound rather than by the loop: a local voice generates four seconds
+of audio in a quarter of a second, so the net opened the gate three and a half
+seconds before the prompter stopped talking, and everything it said after that
+was recorded as the other participant.
 """
 
 from __future__ import annotations
@@ -23,13 +31,18 @@ from core.events.prompter import (
     PlaybackCancelled,
     PrompterPlaybackFinished,
     PrompterPlaybackStarted,
-    SpeechSynthesisCompleted,
 )
 
 logger = logging.getLogger(__name__)
 
-_TAIL_MS = 250.0
-"""How long after playback the loopback may still carry our own audio."""
+_TAIL_MS = 500.0
+"""How long after playback the loopback may still carry our own audio.
+
+The sound card holds a buffer of its own, so the last blocks are still being
+played when the clock says the phrase is over. Being deaf for half a second
+after the prompter costs nothing that the user notices; being deaf for too
+little puts the prompter's own words into the conversation.
+"""
 
 
 class PlaybackGate:
@@ -69,9 +82,6 @@ class PlaybackGate:
             subscribe(PrompterPlaybackStarted, self._on_started, policy=OverflowPolicy.UNBOUNDED),
             subscribe(PrompterPlaybackFinished, self._on_stopped, policy=OverflowPolicy.UNBOUNDED),
             subscribe(PlaybackCancelled, self._on_stopped, policy=OverflowPolicy.UNBOUNDED),
-            subscribe(
-                SpeechSynthesisCompleted, self._on_synthesis_done, policy=OverflowPolicy.UNBOUNDED
-            ),
         ]
 
     def stop(self) -> None:
@@ -88,11 +98,6 @@ class PlaybackGate:
 
     async def _on_stopped(self, event: PrompterPlaybackFinished | PlaybackCancelled) -> None:
         self._close_playback()
-
-    async def _on_synthesis_done(self, event: SpeechSynthesisCompleted) -> None:
-        """Synthesis ending is a safety net if a playback event is ever missed."""
-        if self._playing:
-            self._close_playback()
 
     def _close_playback(self) -> None:
         if not self._playing:

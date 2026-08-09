@@ -21,6 +21,7 @@ from core.events.base import Event, PipelineId
 from core.events.conversation import (
     ConversationCleared,
     ConversationExported,
+    ConversationTurnUpdated,
     ConversationUpdated,
 )
 from core.events.prompter import (
@@ -90,6 +91,8 @@ class EventBridge(QObject):
 
     # Conversation log.
     turn_recorded = Signal(object)
+    turn_updated = Signal(object)
+    """A turn already on screen gained its suggested reply."""
     conversation_cleared = Signal()
     conversation_exported = Signal(str, int)
     """Where the conversation was saved, and how many turns went into it."""
@@ -135,6 +138,7 @@ class EventBridge(QObject):
             subscribe(TranslationCompleted, self._on_translation_completed, policy=_KEEP_ALL),
             subscribe(TranslationSkipped, self._on_translation_skipped, policy=_KEEP_ALL),
             subscribe(ConversationUpdated, self._on_turn, policy=_KEEP_ALL),
+            subscribe(ConversationTurnUpdated, self._on_turn_updated, policy=_KEEP_ALL),
             subscribe(ConversationCleared, self._on_cleared, policy=_KEEP_ALL),
             subscribe(ConversationExported, self._on_exported, policy=_KEEP_ALL),
             subscribe(AnswerRequested, self._on_answer_pending, policy=_KEEP_ALL),
@@ -202,6 +206,9 @@ class EventBridge(QObject):
 
     async def _on_turn(self, event: ConversationUpdated) -> None:
         self.turn_recorded.emit(event.turn)
+
+    async def _on_turn_updated(self, event: ConversationTurnUpdated) -> None:
+        self.turn_updated.emit(event.turn)
 
     async def _on_cleared(self, event: ConversationCleared) -> None:
         self.conversation_cleared.emit()

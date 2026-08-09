@@ -18,6 +18,7 @@ from core.events.prompter import (
     SpeechSynthesisCompleted,
     StopPlaybackRequested,
 )
+from core.events.stt import TranscriptFinalized
 from core.events.system import ServiceHealthChanged
 from core.events.translation import TranslationCompleted, TranslationSkipped
 from core.events.ui import PrompterToggleRequested
@@ -44,6 +45,7 @@ async def test_remote_speech_interrupts_the_prompter(bus: EventBus) -> None:
         ),
         translator=MockTranslationProvider(),
         tts=MockTextToSpeechProvider(chunk_delay=0.01),
+        barge_in=True,
     )
     controller.attach()
     await controller.start()
@@ -95,6 +97,7 @@ async def test_remote_speech_interrupts_a_phrase_already_synthesized(bus: EventB
         translator=MockTranslationProvider(),
         # Instant synthesis: the whole phrase exists before a word is heard.
         tts=MockTextToSpeechProvider(chunk_delay=0.0),
+        barge_in=True,
     )
     controller.attach()
     await controller.start()
@@ -127,6 +130,55 @@ async def test_remote_speech_interrupts_a_phrase_already_synthesized(bus: EventB
     assert not controller.is_playing
     await controller.stop()
     controller.detach()
+
+
+async def test_the_prompter_is_not_interrupted_by_default(bus: EventBus) -> None:
+    """Automatic interruption is off: the loopback hears the prompter itself.
+
+    Measured live, its own voice came back as the other participant and cut
+    phrases off after 0.4 s with nobody speaking. The stop button is the version
+    of this that is never wrong.
+    """
+    listener = record_all(bus)
+    controller = PipelineController(
+        bus,
+        inbound_stt=MockSpeechToTextProvider(Language.EN),
+        outbound_stt=MockSpeechToTextProvider(Language.RU, transcripts=["длинная фраза"]),
+        translator=MockTranslationProvider(),
+        tts=MockTextToSpeechProvider(chunk_delay=0.01),
+    )
+    controller.attach()
+    await controller.start()
+    bus.publish(
+        UtteranceCaptured(
+            correlation_id=new_correlation_id(),
+            pipeline=PipelineId.OUTBOUND,
+            frame=make_frame(),
+        )
+    )
+    while listener.count(SpeechAudioChunkReady) < 2:
+        await asyncio.sleep(0.005)
+        await bus.drain()
+
+    bus.publish(SpeechStarted(correlation_id=new_correlation_id(), pipeline=PipelineId.INBOUND))
+    await bus.drain()
+
+    assert not listener.of(StopPlaybackRequested)
+    assert not listener.of(PlaybackCancelled)
+    assert controller.is_playing, "the phrase must keep going"
+    await controller.stop()
+    controller.detach()
+
+
+async def test_the_stop_button_still_interrupts(harness: Harness) -> None:
+    """Automatic is off; asking for it explicitly must still work."""
+    harness.bus.publish(
+        StopPlaybackRequested(
+            pipeline=PipelineId.OUTBOUND, reason=PlaybackStopReason.USER
+        )
+    )
+    await harness.bus.drain()
+    assert not harness.controller.is_playing
 
 
 async def test_local_speech_does_not_interrupt(harness: Harness) -> None:
@@ -180,6 +232,50 @@ async def test_replay_stays_silent_while_the_prompter_is_off(harness: Harness) -
     await harness.bus.drain()
 
     assert harness.listener.count(PrompterPlaybackStarted) == spoken
+
+
+# -- untrustworthy recognition ---------------------------------------------
+
+
+async def test_an_invented_transcript_is_not_recorded(bus: EventBus) -> None:
+    """A quiet loopback made recognition produce "You" and scored it 43%.
+
+    It was recorded as something the other participant said, and a reply was
+    suggested to it. Real speech in the same runs scored 62 to 92.
+    """
+    listener = record_all(bus)
+    controller = PipelineController(
+        bus,
+        inbound_stt=MockSpeechToTextProvider(Language.EN, transcripts=["You"], confidence=0.43),
+        outbound_stt=MockSpeechToTextProvider(Language.RU),
+        translator=MockTranslationProvider(),
+        tts=MockTextToSpeechProvider(chunk_delay=0.0),
+    )
+    controller.attach()
+    await controller.start()
+
+    bus.publish(
+        UtteranceCaptured(
+            correlation_id=new_correlation_id(),
+            pipeline=PipelineId.INBOUND,
+            frame=make_frame(),
+        )
+    )
+    await bus.drain()
+    await asyncio.sleep(0.05)
+    await bus.drain()
+
+    assert not listener.of(TranscriptFinalized), "it must not reach the screen"
+    assert not listener.of(TranslationCompleted), "nor the log"
+    await controller.stop()
+    controller.detach()
+
+
+async def test_speech_the_user_did_say_is_kept(harness: Harness) -> None:
+    """The threshold must not cost real phrases; the mock scores them 95%."""
+    await speak_into(harness, PipelineId.INBOUND, "what are your plans")
+
+    assert harness.listener.of(TranscriptFinalized)
 
 
 # -- degradation -----------------------------------------------------------

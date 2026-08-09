@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from uuid import UUID
 
+from core.models.answer import SuggestedAnswer
 from core.models.enums import Language, Speaker
 
 
@@ -24,6 +25,12 @@ class ConversationTurn:
     target_language: Language
     confidence: float
     created_at: float
+    answer: SuggestedAnswer | None = None
+    """The reply suggested for this turn, once there is one.
+
+    Attached afterwards rather than passed in: the translation and the
+    suggestion are produced concurrently and either can finish first.
+    """
 
     @property
     def is_translated(self) -> bool:

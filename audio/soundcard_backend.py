@@ -11,6 +11,7 @@ import logging
 from types import TracebackType
 from typing import Any
 
+import numpy as np
 import soundcard
 
 from audio.backend import AudioBackendError
@@ -20,6 +21,9 @@ from core.models.audio import AudioDeviceInfo, AudioFrame
 from core.models.enums import AudioDeviceRole
 
 logger = logging.getLogger(__name__)
+
+_MAX_OUTPUT_CHANNELS = 2
+"""Headphones are two ears. Surround devices get the same signal in front."""
 
 
 class SoundcardCaptureStream:
@@ -59,13 +63,22 @@ class SoundcardCaptureStream:
 class SoundcardPlaybackStream:
     """A stream towards the user's headphones."""
 
-    def __init__(self, player: Any) -> None:
+    def __init__(self, player: Any, *, channels: int) -> None:
         self._player = player
+        self._channels = channels
 
     def write(self, frame: AudioFrame) -> None:
-        """Block until the device has accepted the block."""
+        """Block until the device has accepted the block.
+
+        Synthesis is mono and headphones are not. A mono block handed to a
+        stereo device fills the first channel and leaves the other silent, so
+        the prompter was heard in one ear; the same samples go to both.
+        """
+        block = to_numpy(frame)
+        if block.shape[1] < self._channels:
+            block = np.repeat(block[:, :1], self._channels, axis=1)
         try:
-            self._player.play(to_numpy(frame))
+            self._player.play(block)
         except Exception as error:
             raise AudioBackendError(f"playback failed: {error}") from error
 
@@ -132,10 +145,13 @@ class SoundcardBackend:
         if device.role is not AudioDeviceRole.MONITOR_OUTPUT:
             raise AudioBackendError("the prompter may only play into the monitor output")
         speaker = _find_speaker(device)
+        # Opened with the device's own channels rather than the one synthesis
+        # produces, so that headphones are driven in both ears.
+        playing = max(channels, min(device.max_channels, _MAX_OUTPUT_CHANNELS))
         player = speaker.player(
-            samplerate=sample_rate, channels=channels, blocksize=block_frames or None
+            samplerate=sample_rate, channels=playing, blocksize=block_frames or None
         )
-        return SoundcardPlaybackStream(_enter(player, device))
+        return SoundcardPlaybackStream(_enter(player, device), channels=playing)
 
 
 def _describe_input(device: Any) -> AudioDeviceInfo:

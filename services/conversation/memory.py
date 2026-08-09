@@ -22,19 +22,23 @@ from __future__ import annotations
 import logging
 from collections import deque
 from collections.abc import Iterable
+from dataclasses import replace
 from uuid import UUID
 
 from config import settings
 from core.event_bus import EventBus, OverflowPolicy, Subscription
+from core.events.answer import AnswerSuggested
 from core.events.audio import UtteranceCaptured
 from core.events.conversation import (
     ConversationCleared,
     ConversationContextChanged,
+    ConversationTurnUpdated,
     ConversationUpdated,
 )
 from core.events.translation import TranslationCompleted, TranslationSkipped
 from core.events.ui import ConversationClearRequested
 from core.logging_setup import event_context
+from core.models.answer import SuggestedAnswer
 from core.models.conversation import ConversationTurn, ConversationWindow
 from core.models.enums import PipelineId, Speaker
 
@@ -78,6 +82,7 @@ class ConversationMemory:
         self._turns: deque[ConversationTurn] = deque(maxlen=size)
         self._log: deque[ConversationTurn] = deque(maxlen=log_limit)
         self._spoken_at: dict[UUID, float] = {}
+        self._answers: dict[UUID, SuggestedAnswer] = {}
         self._subscriptions: list[Subscription] = []
 
     @property
@@ -104,6 +109,9 @@ class ConversationMemory:
                 UtteranceCaptured, self._on_captured, policy=OverflowPolicy.UNBOUNDED
             ),
             self._bus.subscribe(
+                AnswerSuggested, self._on_answer, policy=OverflowPolicy.UNBOUNDED
+            ),
+            self._bus.subscribe(
                 TranslationCompleted, self._on_translated, policy=OverflowPolicy.UNBOUNDED
             ),
             self._bus.subscribe(
@@ -119,6 +127,38 @@ class ConversationMemory:
         for subscription in self._subscriptions:
             self._bus.unsubscribe(subscription)
         self._subscriptions.clear()
+
+    async def _on_answer(self, event: AnswerSuggested) -> None:
+        """Keep the suggested reply with the turn it answers.
+
+        Either can arrive first - they are produced concurrently - so the answer
+        is stashed when its turn is not recorded yet and attached on arrival.
+        """
+        self._answers[event.correlation_id] = event.answer
+        while len(self._answers) > _PENDING_LIMIT:
+            del self._answers[next(iter(self._answers))]
+        updated = self._attach(event.correlation_id)
+        if updated is not None:
+            self._bus.publish(
+                ConversationTurnUpdated(
+                    correlation_id=event.correlation_id, pipeline=event.pipeline, turn=updated
+                )
+            )
+
+    def _attach(self, correlation_id: UUID) -> ConversationTurn | None:
+        """Put the stashed answer onto the recorded turn, in both views."""
+        answer = self._answers.get(correlation_id)
+        if answer is None:
+            return None
+        updated: ConversationTurn | None = None
+        for store in (self._turns, self._log):
+            for index, turn in enumerate(store):
+                if turn.correlation_id == correlation_id:
+                    updated = replace(turn, answer=answer)
+                    store[index] = updated
+        if updated is not None:
+            del self._answers[correlation_id]
+        return updated
 
     async def _on_captured(self, event: UtteranceCaptured) -> None:
         """Remember when an utterance was spoken, for ordering it later."""
@@ -171,6 +211,7 @@ class ConversationMemory:
         self._turns.clear()
         self._log.clear()
         self._spoken_at.clear()
+        self._answers.clear()
         self._bus.publish(ConversationCleared(correlation_id=event.correlation_id))
         self._bus.publish(
             ConversationContextChanged(correlation_id=event.correlation_id, window=self.window())
@@ -181,6 +222,8 @@ class ConversationMemory:
     ) -> None:
         self._turns.append(turn)
         self._log.append(turn)
+        # The reply may have been suggested before the translation came back.
+        self._attach(turn.correlation_id)
         logger.info("Turn from %s recorded", turn.speaker.value, extra=event_context(source))
         self._bus.publish(
             ConversationUpdated(

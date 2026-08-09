@@ -37,7 +37,7 @@ The assistant has three responsibilities:
    built from notes the user writes about the meeting beforehand: the topic, the
    project names, the facts they expect to be asked about.
 
-3. Help the user speak English by:
+3. Help the user speak English — **off by default** — by:
    - translating Russian speech into natural academic English,
    - displaying the English sentence,
    - synthesizing high-quality English speech,
@@ -109,6 +109,18 @@ and the output to the room speakers, which is what the defaults pick when the
 speakers come first: the phrase went out loud, the microphone heard it, and the
 outbound pipeline began translating and speaking the application's own voice
 back at itself within seconds. Bind both roles to the headphone endpoint.
+
+**The microphone is off by default**, and the tick box that opens it is in the
+device panel. Even through headphones it hears the user reading a suggested
+answer out loud, which is then recognized, translated and spoken back at them.
+Measured live, that filled the log with the user's own voice, produced invented
+phrases from silence, and pushed one turn to 47 seconds.
+
+**Automatic barge-in is off** for a related reason: the loopback captures the
+very headphones the prompter plays into, so its own voice arrives as the other
+participant speaking and cut phrases off after 0.4 s with nobody talking. The
+"Стоп" button interrupts it instead. Both are settings — `MICROPHONE_ENABLED_BY_DEFAULT`
+and `BARGE_IN_ENABLED` — not decisions baked into the code.
 
 ## Voice activity detection
 
@@ -315,11 +327,30 @@ prompt, and only at the end of the 248 ms for a one sentence one. Either way the
 prompter is a rounding error next to the 1.9-5.8 s the translation endpoint
 spent in the same run.
 
+### How fast a suggestion is
+
+Measured against the configured endpoint on the same three questions and the
+same meeting notes:
+
+| model | median | spread |
+| --- | --- | --- |
+| `claude-sonnet-4.6` (default) | 4100 ms | 2847-4559 |
+| `claude-haiku-4.5` | 2786 ms | 2593-3347 |
+
+Haiku is about a third faster and its answers were grounded in the notes, but
+three questions do not establish equal accuracy, and a suggestion is read out
+loud as the user's own words. `ANSWER_MODEL` in `config/settings.py` switches it
+for anyone who would rather have the second and a half back.
+
 ## The conversation
 
 Every turn of both speakers is recorded, including one whose translation failed —
 the original text is kept and the file says the translation was unavailable, so a
 degraded meeting still exports in full.
+
+The button above the log switches between what was said and what was suggested
+in reply — after a meeting the useful record is often the answer rather than the
+question. The file carries both.
 
 "Сохранить" in the log panel writes it to `conversations/` as Markdown, named so
 the files sort by date, and the panel says where it went. The button next to it

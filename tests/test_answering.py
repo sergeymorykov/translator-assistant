@@ -17,6 +17,7 @@ from core.events.answer import (
     MeetingBriefChanged,
 )
 from core.events.base import PipelineId, new_correlation_id
+from core.events.conversation import ConversationTurnUpdated
 from core.events.prompter import PrompterPlaybackStarted
 from core.events.ui import AnswerToggleRequested
 from core.models.answer import SuggestedAnswer
@@ -343,6 +344,168 @@ async def test_without_a_provider_nothing_is_suggested(bus: EventBus) -> None:
     assert not listener.of(AnswerRequested)
     await controller.stop()
     controller.detach()
+
+
+# -- the log keeps both ----------------------------------------------------
+
+
+async def test_the_reply_is_kept_with_the_turn_it_answers(bus: EventBus) -> None:
+    """After a meeting the useful record is often the answer, not the question."""
+    from services.conversation import ConversationMemory
+    from tests.test_conversation_memory import completed
+
+    memory = ConversationMemory(bus)
+    memory.start()
+    listener = record_all(bus)
+    asked = new_correlation_id()
+
+    bus.publish(completed(PipelineId.INBOUND, QUESTION, "как дела", correlation_id=asked))
+    await bus.drain()
+    # The suggestion lands after the turn is already recorded and drawn.
+    bus.publish(
+        AnswerSuggested(
+            correlation_id=asked,
+            pipeline=PipelineId.INBOUND,
+            question=QUESTION,
+            answer=SuggestedAnswer(english="Yes.", russian="Да."),
+        )
+    )
+    await bus.drain()
+
+    turn = memory.transcript()[0]
+    assert turn.answer is not None
+    assert turn.answer.english == "Yes."
+    updated = cast(list[Any], listener.of(ConversationTurnUpdated))
+    assert len(updated) == 1, "the row already drawn is replaced, not duplicated"
+
+
+async def test_a_reply_that_arrives_first_is_not_lost(bus: EventBus) -> None:
+    """Translation and suggestion run concurrently; either can finish first."""
+    from services.conversation import ConversationMemory
+    from tests.test_conversation_memory import completed
+
+    memory = ConversationMemory(bus)
+    memory.start()
+    asked = new_correlation_id()
+
+    bus.publish(
+        AnswerSuggested(
+            correlation_id=asked,
+            pipeline=PipelineId.INBOUND,
+            question=QUESTION,
+            answer=SuggestedAnswer(english="Yes.", russian="Да."),
+        )
+    )
+    await bus.drain()
+    bus.publish(completed(PipelineId.INBOUND, QUESTION, "как дела", correlation_id=asked))
+    await bus.drain()
+
+    assert memory.transcript()[0].answer is not None
+
+
+async def test_the_export_carries_the_reply(bus: EventBus, tmp_path: Any) -> None:
+    from services.conversation import ConversationExporter, ConversationMemory, render_markdown
+    from tests.test_conversation_memory import completed
+
+    memory = ConversationMemory(bus)
+    memory.start()
+    ConversationExporter(bus, memory, directory=tmp_path).start()
+    asked = new_correlation_id()
+    bus.publish(completed(PipelineId.INBOUND, QUESTION, "как дела", correlation_id=asked))
+    bus.publish(
+        AnswerSuggested(
+            correlation_id=asked,
+            pipeline=PipelineId.INBOUND,
+            question=QUESTION,
+            answer=SuggestedAnswer(english="I use a GPU.", russian="Я использую GPU."),
+        )
+    )
+    await bus.drain()
+
+    document = render_markdown(memory.transcript())
+
+    assert "I use a GPU." in document
+    assert "Я использую GPU." in document
+
+
+def test_the_log_switches_between_what_was_said_and_what_to_say(qt_app: object) -> None:
+    from core.models.conversation import ConversationTurn
+    from core.models.enums import Speaker
+    from ui.panels.conversation_panel import ConversationPanel
+
+    panel = ConversationPanel()
+    turn = ConversationTurn(
+        correlation_id=new_correlation_id(),
+        speaker=Speaker.REMOTE,
+        source_text=QUESTION,
+        translated_text="Как вы решили проблему задержки?",
+        source_language=Language.EN,
+        target_language=Language.RU,
+        confidence=0.9,
+        created_at=0.0,
+        answer=SuggestedAnswer(english="We used a GPU.", russian="Мы использовали GPU."),
+    )
+    panel.add_turn(turn)
+
+    said = panel._list.item(0).text()
+    panel._view.setChecked(True)
+    answered = panel._list.item(0).text()
+
+    assert QUESTION in said and "We used a GPU." not in said
+    assert "We used a GPU." in answered and "Мы использовали GPU." in answered
+
+
+def test_a_turn_without_a_reply_says_so(qt_app: object) -> None:
+    from core.models.conversation import ConversationTurn
+    from core.models.enums import Speaker
+    from ui.panels.conversation_panel import ConversationPanel
+
+    panel = ConversationPanel()
+    panel.add_turn(
+        ConversationTurn(
+            correlation_id=new_correlation_id(),
+            speaker=Speaker.REMOTE,
+            source_text="Right.",
+            translated_text="Понятно.",
+            source_language=Language.EN,
+            target_language=Language.RU,
+            confidence=0.9,
+            created_at=0.0,
+        )
+    )
+    panel._view.setChecked(True)
+
+    assert "ответ не предлагался" in panel._list.item(0).text()
+
+
+def test_a_reply_replaces_the_row_it_belongs_to(qt_app: object) -> None:
+    """It arrives after the turn is already drawn, and must not add a second."""
+    from core.models.conversation import ConversationTurn
+    from core.models.enums import Speaker
+    from ui.panels.conversation_panel import ConversationPanel
+
+    panel = ConversationPanel()
+    turn = ConversationTurn(
+        correlation_id=new_correlation_id(),
+        speaker=Speaker.REMOTE,
+        source_text=QUESTION,
+        translated_text="Как?",
+        source_language=Language.EN,
+        target_language=Language.RU,
+        confidence=0.9,
+        created_at=0.0,
+    )
+    panel.add_turn(turn)
+
+    from dataclasses import replace
+
+    panel.update_turn(
+        replace(turn, answer=SuggestedAnswer(english="Yes.", russian="Да."))
+    )
+    panel._view.setChecked(True)
+
+    assert panel._list.count() == 1
+    assert "Yes." in panel._list.item(0).text()
 
 
 # -- the interface ---------------------------------------------------------

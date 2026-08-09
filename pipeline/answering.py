@@ -33,6 +33,11 @@ logger = logging.getLogger(__name__)
 _NOTHING_TO_ANSWER = "the other participant asked nothing"
 
 
+def english_of(answer: SuggestedAnswer | None) -> str | None:
+    """What the prompter would say, when a reply was suggested at all."""
+    return None if answer is None else answer.english
+
+
 def build_answering(
     bus: EventBus,
     *,

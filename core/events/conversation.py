@@ -21,6 +21,17 @@ class ConversationUpdated(Event):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class ConversationTurnUpdated(Event):
+    """A turn already in the log gained something, currently its reply.
+
+    Separate from ``ConversationUpdated`` so the interface can replace the row
+    it already drew instead of adding a second one for the same moment.
+    """
+
+    turn: ConversationTurn
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class ConversationContextChanged(Event):
     """The window of turns passed to the translator changed."""
 

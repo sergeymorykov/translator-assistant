@@ -1,11 +1,9 @@
 """Pipeline controller: the only place that knows what follows what.
 
 The bus delivers events; this controller owns the lifecycle of both pipelines -
-start, stop, cancel, replay, barge-in, state transitions and the per pipeline
-queues - and applies the barge-in and degradation policies.
-
-One instance serves both pipelines, because barge-in is a decision across them:
-inbound speech stops outbound playback.
+start, stop, cancel, replay, state transitions and the per pipeline queues. One
+instance serves both, because some decisions cross them: a reply suggested for
+the meeting is spoken by the outbound prompter.
 """
 
 from __future__ import annotations
@@ -33,7 +31,7 @@ from core.models.answer import SuggestedAnswer
 from core.models.conversation import ConversationWindow
 from core.models.enums import PipelineState, PlaybackStopReason
 from core.models.health import ServiceKind
-from pipeline.answering import build_answering
+from pipeline.answering import build_answering, english_of
 from pipeline.degradation import DegradationPolicy
 from pipeline.lifecycle import PipelineLifecycle
 from pipeline.prompter_session import PrompterSession
@@ -63,8 +61,10 @@ class PipelineController:
         prompter_enabled: bool = settings.PROMPTER_ENABLED_BY_DEFAULT,
         prompter_speed: float = settings.PROMPTER_SPEED,
         answers_enabled: bool = settings.ANSWERS_ENABLED_BY_DEFAULT,
+        barge_in: bool = settings.BARGE_IN_ENABLED,
     ) -> None:
         self._bus = bus
+        self._barge_in_enabled = barge_in
         self._degradation = DegradationPolicy()
         self._answering = build_answering(
             bus,
@@ -190,7 +190,12 @@ class PipelineController:
             queue.put_nowait(event)
 
     async def _on_speech_started(self, event: SpeechStarted) -> None:
-        """Inbound speech interrupts the prompter."""
+        """Inbound speech interrupts the prompter, when that is trusted at all.
+
+        Off by default; ``BARGE_IN_ENABLED`` in the settings says why.
+        """
+        if not self._barge_in_enabled:
+            return
         reason = self._prompter.should_interrupt(event.pipeline)
         if reason is None:
             return
@@ -253,7 +258,7 @@ class PipelineController:
             return
         cid = event.correlation_id
         translated, answer = await self._understand(pipeline, recognized, cid)
-        spoken = translated if pipeline.uses_prompter else _english_of(answer)
+        spoken = translated if pipeline.uses_prompter else english_of(answer)
         if spoken is not None:
             await self._prompt(spoken, correlation_id=cid)
         self._lifecycle.finish(cid, pipeline, succeeded=translated is not None)
@@ -290,11 +295,6 @@ class PipelineController:
             await self._prompter.play(
                 self._processors[PipelineId.OUTBOUND], text, correlation_id=correlation_id
             )
-
-
-def _english_of(answer: SuggestedAnswer | None) -> str | None:
-    """What the prompter would say, when a reply was suggested at all."""
-    return None if answer is None else answer.english
 
 
 __all__ = ["PipelineController"]

@@ -246,13 +246,13 @@ async def test_the_bridge_reports_the_character_range(
 
 
 def test_the_panel_marks_only_the_spoken_word(qt_app: object) -> None:
-    from ui.panels.prompter_panel import PrompterPanel
+    from ui.panels.answer_panel import AnswerPanel
 
-    panel = PrompterPanel()
+    panel = AnswerPanel()
     panel.show_playing("one two three")
 
     panel.highlight_word(4, 7)
-    marked = panel._prompt.text()
+    marked = panel._english.text()
 
     assert marked.count("<span") == 1
     assert ">two</span>" in marked
@@ -265,39 +265,71 @@ def test_the_panel_escapes_a_marked_phrase(qt_app: object) -> None:
     itself, and the text after it. Leaving any one of them unescaped has to
     break this, which it would not if only one of them held a special character.
     """
-    from ui.panels.prompter_panel import PrompterPanel
+    from ui.panels.answer_panel import AnswerPanel
     from ui.theme import SPOKEN_WORD_STYLE
 
-    panel = PrompterPanel()
+    panel = AnswerPanel()
     panel.show_playing("a & b <c> d < e")
 
     panel.highlight_word(6, 9)
 
-    assert panel._prompt.text() == (
+    assert panel._english.text() == (
         f'a &amp; b <span style="{SPOKEN_WORD_STYLE}">&lt;c&gt;</span> d &lt; e'
     )
 
 
 def test_the_panel_escapes_a_phrase_with_nothing_marked(qt_app: object) -> None:
     """The state every prompt is in before its first word is pronounced."""
-    from ui.panels.prompter_panel import PrompterPanel
+    from ui.panels.answer_panel import AnswerPanel
 
-    panel = PrompterPanel()
+    panel = AnswerPanel()
 
     panel.show_prompt("x <y> & z")
 
-    assert panel._prompt.text() == "x &lt;y&gt; &amp; z"
+    assert panel._english.text() == "x &lt;y&gt; &amp; z"
+
+
+def test_an_apostrophe_survives_the_end_of_playback(qt_app: object) -> None:
+    """Spoken English is full of them, and they were shown as "&#x27;".
+
+    Qt decides between markup and plain text by looking for tags. Once the
+    prompter stops there is no highlight and therefore no tag, so an escaped
+    quote was displayed literally instead of being rendered.
+    """
+    from PySide6.QtCore import Qt
+
+    from ui.panels.answer_panel import AnswerPanel
+
+    panel = AnswerPanel()
+    panel.show_answer("That's a good question — I'm still exploring.", "Хороший вопрос.")
+
+    panel.show_finished(2000.0)
+
+    assert panel._english.textFormat() is Qt.TextFormat.RichText
+    assert "&#x27;" not in panel._english.text()
+    assert "I'm still exploring" in panel._english.text()
+
+
+def test_an_apostrophe_survives_the_highlight_too(qt_app: object) -> None:
+    from ui.panels.answer_panel import AnswerPanel
+
+    panel = AnswerPanel()
+    panel.show_answer("I'm sure", "Уверен")
+
+    panel.highlight_word(0, 3)
+
+    assert "&#x27;" not in panel._english.text()
 
 
 @pytest.mark.parametrize("span", [(-1, 3), (5, 2), (0, 999)])
 def test_the_panel_ignores_a_range_outside_the_phrase(
     qt_app: object, span: tuple[int, int]
 ) -> None:
-    from ui.panels.prompter_panel import PrompterPanel
+    from ui.panels.answer_panel import AnswerPanel
 
-    panel = PrompterPanel()
+    panel = AnswerPanel()
     panel.show_playing("one two")
 
     panel.highlight_word(*span)
 
-    assert "<span" not in panel._prompt.text()
+    assert "<span" not in panel._english.text()
