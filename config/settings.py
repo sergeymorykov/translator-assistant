@@ -123,8 +123,9 @@ TRANSLATION_DEADLINE_S = 10.0
 # apply to the model name.
 ANSWER_MODEL = TRANSLATION_MODEL
 
-# Both languages of a short spoken reply, with room for the markers.
-ANSWER_MAX_TOKENS = 512
+# Both languages of a short spoken reply, with room for the markers. A cap on
+# runaway output, not the length: the prompt is what keeps answers short.
+ANSWER_MAX_TOKENS = 400
 
 # A suggestion is worth less the later it arrives, and the user is waiting to
 # speak. Shorter than the translation deadline on purpose: past this the

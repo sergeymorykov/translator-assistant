@@ -34,7 +34,6 @@ from core.events.ui import (
     MicrophoneMuteToggled,
     PrompterSpeedRequested,
     PrompterToggleRequested,
-    SimulatedUtteranceRequested,
     StartSessionRequested,
     StopSessionRequested,
 )
@@ -45,7 +44,6 @@ from ui.panels.answer_panel import AnswerPanel
 from ui.panels.brief_panel import BriefPanel
 from ui.panels.conversation_panel import ConversationPanel
 from ui.panels.device_panel import DevicePanel
-from ui.panels.input_panel import InputPanel
 from ui.panels.practice_panel import PracticePanel
 from ui.panels.remote_panel import RemotePanel
 from ui.panels.status_panel import StatusPanel
@@ -74,7 +72,6 @@ class MainWindow(QMainWindow):
         self._practice = PracticePanel()
         self._conversation = ConversationPanel()
         self._devices = DevicePanel()
-        self._input = InputPanel()
         self._status = StatusPanel()
         self._start = QPushButton("Начать встречу")
         self._stop = QPushButton("Завершить")
@@ -101,10 +98,14 @@ class MainWindow(QMainWindow):
         lower.addWidget(self._build_side_column())
         lower.setSizes([700, 400])
 
+        # The answer is what the user reads out loud while the other person
+        # waits, so it gets the room. The log is looked at afterwards.
         vertical = QSplitter(Qt.Orientation.Vertical)
         vertical.addWidget(conversation_area)
         vertical.addWidget(lower)
-        vertical.setSizes([420, 300])
+        vertical.setStretchFactor(0, 3)
+        vertical.setStretchFactor(1, 1)
+        vertical.setSizes([540, 220])
 
         root = QWidget()
         layout = QVBoxLayout(root)
@@ -125,7 +126,6 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._brief, stretch=1)
         layout.addWidget(self._practice)
-        layout.addWidget(self._input)
         layout.addWidget(self._devices)
         return column
 
@@ -135,7 +135,6 @@ class MainWindow(QMainWindow):
         """User actions become intents on the bus."""
         self._start.clicked.connect(self._request_start)
         self._stop.clicked.connect(self._request_stop)
-        self._input.utterance_requested.connect(self._request_utterance)
         self._answer.replay_requested.connect(self._request_replay)
         self._answer.stop_requested.connect(self._request_stop_playback)
         self._answer.prompter_toggled.connect(self._request_prompter_toggle)
@@ -189,9 +188,6 @@ class MainWindow(QMainWindow):
     def _request_stop(self) -> None:
         self._bus.publish(StopSessionRequested())
 
-    def _request_utterance(self, pipeline: PipelineId, text: str) -> None:
-        self._bus.publish(SimulatedUtteranceRequested(pipeline=pipeline, text=text))
-
     def _request_replay(self) -> None:
         self._bus.publish(PrompterReplayRequested(pipeline=PipelineId.OUTBOUND))
 
@@ -237,7 +233,6 @@ class MainWindow(QMainWindow):
     def _set_running(self, running: bool) -> None:
         self._start.setEnabled(not running)
         self._stop.setEnabled(running)
-        self._input.set_enabled_state(running)
 
     def _on_conversation_cleared(self) -> None:
         self._conversation.clear()

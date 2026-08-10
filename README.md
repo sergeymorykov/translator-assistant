@@ -327,6 +327,12 @@ prompt, and only at the end of the 248 ms for a one sentence one. Either way the
 prompter is a rounding error next to the 1.9-5.8 s the translation endpoint
 spent in the same run.
 
+A suggestion is deliberately short — two sentences at most and under forty
+words. It has to be held in the head and said out loud while another person
+waits, and it has to fit on screen without being scrolled. Short is not vague:
+the prompt asks for the tool, the number or the thing by name. Measured on four
+questions: 13 to 22 words, against 30 to 40 before.
+
 ### How fast a suggestion is
 
 Measured against the configured endpoint on the same three questions and the

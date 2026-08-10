@@ -152,6 +152,11 @@
       median against sonnet's 4100, and its three answers were grounded in the
       notes. Kept sonnet as the default — three questions do not establish equal
       accuracy, and accuracy was the stated priority. `ANSWER_MODEL` switches it
+- [x] Suggested answers are short enough to hold in the head and to fit on
+      screen: 13-22 words against 30-40 before, and still naming the tool, the
+      number or the thing rather than describing the area
+- [x] The typed-input panel is gone and the device panel is packed tight; the
+      room went to the answer, which now fits without scrolling
 - [ ] Check the user's pronunciation against the suggested answer — the other
       thing the microphone could be for, and the only reason to open it
 - [ ] Measure how often the suggestion is actually usable in a real meeting.

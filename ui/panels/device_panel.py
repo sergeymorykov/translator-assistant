@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from functools import partial
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFormLayout, QGroupBox, QWidget
 
 from config import settings
@@ -17,9 +17,9 @@ from core.models.audio import AudioDeviceInfo
 from core.models.enums import AudioDeviceRole
 
 _ROLE_LABEL = {
-    AudioDeviceRole.MICROPHONE: "Ваш микрофон",
-    AudioDeviceRole.SYSTEM_LOOPBACK: "Звук встречи",
-    AudioDeviceRole.MONITOR_OUTPUT: "Ваши наушники",
+    AudioDeviceRole.MICROPHONE: "Микрофон",
+    AudioDeviceRole.SYSTEM_LOOPBACK: "Встреча",
+    AudioDeviceRole.MONITOR_OUTPUT: "Наушники",
 }
 
 _EMPTY = "устройства появятся после подключения захвата звука"
@@ -35,6 +35,11 @@ class DevicePanel(QGroupBox):
         super().__init__("Аудиоустройства", parent)
         self._boxes: dict[AudioDeviceRole, QComboBox] = {}
         layout = QFormLayout(self)
+        # Chosen once at the start of a meeting and then ignored, so the panel
+        # is packed tight: the room it used to take belongs to the answer.
+        layout.setContentsMargins(8, 2, 8, 2)
+        layout.setVerticalSpacing(2)
+        layout.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         for role in AudioDeviceRole:
             box = QComboBox()
             box.setEnabled(False)
