@@ -139,6 +139,22 @@ ANSWERS_ENABLED_BY_DEFAULT = True
 # cost little next to the endpoint's own injected prompt - but not unbounded.
 MEETING_BRIEF_MAX_CHARS = 6000
 
+# Rehearsal. The interviewer asks one short question at a time, so it needs
+# less of everything than a suggested answer does.
+INTERVIEWER_MODEL = TRANSLATION_MODEL
+
+INTERVIEWER_MAX_TOKENS = 200
+
+INTERVIEWER_DEADLINE_S = 8.0
+
+# How long to wait for an answer before asking again. A person thinking is not a
+# person who has nothing to say, so this is generous; the button moves on sooner.
+PRACTICE_ANSWER_TIMEOUT_S = 60.0
+
+# A voice of its own, so the question and the suggested reply are told apart by
+# ear rather than by reading the screen.
+AGENT_VOICE = "en_US-ryan-medium"
+
 # Speech recognition. A transcript scoring below this is discarded rather than
 # acted on: a quiet loopback produced "You" at 43%, and it was recorded as
 # something the other participant said. Real speech in the same runs scored 62

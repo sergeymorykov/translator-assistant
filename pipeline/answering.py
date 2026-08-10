@@ -12,6 +12,7 @@ themselves; nothing is sent to the meeting.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from uuid import UUID
 
@@ -24,6 +25,7 @@ from core.models.conversation import ConversationWindow
 from core.models.health import ServiceKind
 from pipeline.degradation import DegradationPolicy
 from pipeline.failure_reporter import FailureReporter
+from pipeline.utterance import Recognized, UtteranceProcessor
 from services.answer.answer_provider import AnswerProvider
 from services.errors import ProviderError
 from services.meeting import MeetingBrief
@@ -31,6 +33,32 @@ from services.meeting import MeetingBrief
 logger = logging.getLogger(__name__)
 
 _NOTHING_TO_ANSWER = "the other participant asked nothing"
+
+
+async def translate_and_answer(
+    processor: UtteranceProcessor,
+    answering: AnsweringStage,
+    recognized: Recognized,
+    *,
+    correlation_id: UUID,
+    pipeline: PipelineId,
+    context: ConversationWindow,
+) -> tuple[str | None, SuggestedAnswer | None]:
+    """Translate what was said and, for the meeting, suggest a reply.
+
+    Together rather than in turn: both start from the same recognized text and
+    each costs the endpoint seconds, so in turn the suggestion would arrive six
+    seconds into a silence the user is expected to fill.
+    """
+    translating = processor.translate(
+        recognized, correlation_id=correlation_id, pipeline=pipeline, context=context
+    )
+    if pipeline.uses_prompter:
+        return await translating, None
+    return await asyncio.gather(
+        translating,
+        answering.suggest(recognized.text, correlation_id=correlation_id, context=context),
+    )
 
 
 def english_of(answer: SuggestedAnswer | None) -> str | None:

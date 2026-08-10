@@ -342,6 +342,33 @@ three questions do not establish equal accuracy, and a suggestion is read out
 loud as the user's own words. `ANSWER_MODEL` in `config/settings.py` switches it
 for anyone who would rather have the second and a half back.
 
+## Rehearsal
+
+"Начать тренировку" turns the assistant into someone to practise against. The
+interviewer reads the meeting notes, asks a question, listens to the answer said
+out loud, and asks the next thing about what was said:
+
+> What are you working on for your PhD research?
+> — My research is about speeding up CT image reconstruction using GPUs.
+> What part of the reconstruction process are you actually trying to make faster?
+> — I use CUDA to accelerate the backprojection step, it is the slowest part.
+> Why is backprojection so much slower than the other steps?
+
+The questions arrive where the other participant's do, so the translation, the
+suggested reply and the log all work exactly as in a meeting.
+
+Two things differ from a meeting, and both follow from what is being practised —
+answering in English:
+
+- the microphone opens for the rehearsal and closes again when it ends;
+- the answer is recognized as English, and the meeting's own outbound pipeline
+  stands down for the duration rather than translating it from Russian.
+
+The interviewer has a voice of its own (`AGENT_VOICE`), downloaded on first use,
+so a question and the reply suggested for it are told apart by ear. The
+microphone is muted while it speaks — otherwise it records the question as the
+answer to it.
+
 ## The conversation
 
 Every turn of both speakers is recorded, including one whose translation failed —

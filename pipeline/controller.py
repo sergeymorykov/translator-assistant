@@ -1,9 +1,9 @@
 """Pipeline controller: the only place that knows what follows what.
 
-The bus delivers events; this controller owns the lifecycle of both pipelines -
-start, stop, cancel, replay, state transitions and the per pipeline queues. One
-instance serves both, because some decisions cross them: a reply suggested for
-the meeting is spoken by the outbound prompter.
+Owns the lifecycle of both pipelines - start, stop, cancel, replay, state
+transitions and the per pipeline queues. One instance serves both, because some
+decisions cross them: a reply suggested for the meeting is spoken by the
+outbound prompter.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from core.event_bus import EventBus, OverflowPolicy, Subscription
 from core.events.audio import SpeechStarted, UtteranceCaptured
 from core.events.base import PipelineId
 from core.events.conversation import ConversationContextChanged
+from core.events.practice import PracticeStateChanged
 from core.events.prompter import PrompterReplayRequested, StopPlaybackRequested
 from core.events.system import SessionStarted, SessionStopped
 from core.events.ui import (
@@ -27,15 +28,14 @@ from core.events.ui import (
     StopSessionRequested,
 )
 from core.logging_setup import log_context
-from core.models.answer import SuggestedAnswer
 from core.models.conversation import ConversationWindow
 from core.models.enums import PipelineState, PlaybackStopReason
 from core.models.health import ServiceKind
-from pipeline.answering import build_answering, english_of
+from pipeline.answering import build_answering, english_of, translate_and_answer
 from pipeline.degradation import DegradationPolicy
 from pipeline.lifecycle import PipelineLifecycle
 from pipeline.prompter_session import PrompterSession
-from pipeline.utterance import Recognized, build_processors
+from pipeline.utterance import build_processors
 from services.answer.answer_provider import AnswerProvider
 from services.meeting import MeetingBrief
 from services.stt.stt_provider import SpeechToTextProvider
@@ -65,6 +65,7 @@ class PipelineController:
     ) -> None:
         self._bus = bus
         self._barge_in_enabled = barge_in
+        self._rehearsing = False
         self._degradation = DegradationPolicy()
         self._answering = build_answering(
             bus,
@@ -126,6 +127,7 @@ class PipelineController:
             subscribe(PrompterToggleRequested, self._on_prompter_toggle),
             subscribe(PrompterSpeedRequested, self._on_prompter_speed),
             subscribe(AnswerToggleRequested, self._on_answer_toggle),
+            subscribe(PracticeStateChanged, self._on_practice),
             subscribe(
                 ConversationContextChanged, self._on_context, policy=OverflowPolicy.UNBOUNDED
             ),
@@ -180,8 +182,16 @@ class PipelineController:
     async def _on_stop_requested(self, event: StopSessionRequested) -> None:
         await self.stop()
 
+    async def _on_practice(self, event: PracticeStateChanged) -> None:
+        self._rehearsing = event.running
+
     async def _on_utterance(self, event: UtteranceCaptured) -> None:
-        """Queue the utterance so that turns keep their order."""
+        """Queue the utterance so that turns keep their order.
+
+        A rehearsal owns what the user says: they answer in English there.
+        """
+        if self._rehearsing and event.pipeline is PipelineId.OUTBOUND:
+            return
         pipeline = event.pipeline
         if pipeline is None or not self._lifecycle.is_active(pipeline):
             return
@@ -190,10 +200,7 @@ class PipelineController:
             queue.put_nowait(event)
 
     async def _on_speech_started(self, event: SpeechStarted) -> None:
-        """Inbound speech interrupts the prompter, when that is trusted at all.
-
-        Off by default; ``BARGE_IN_ENABLED`` in the settings says why.
-        """
+        """Interrupt the prompter, when that is trusted at all. Off by default."""
         if not self._barge_in_enabled:
             return
         reason = self._prompter.should_interrupt(event.pipeline)
@@ -257,39 +264,22 @@ class PipelineController:
             self._lifecycle.finish(event.correlation_id, pipeline, succeeded=False)
             return
         cid = event.correlation_id
-        translated, answer = await self._understand(pipeline, recognized, cid)
+        translated, answer = await translate_and_answer(
+            self._processors[pipeline],
+            self._answering,
+            recognized,
+            correlation_id=cid,
+            pipeline=pipeline,
+            context=self._context,
+        )
         spoken = translated if pipeline.uses_prompter else english_of(answer)
         if spoken is not None:
             await self._prompt(spoken, correlation_id=cid)
         self._lifecycle.finish(cid, pipeline, succeeded=translated is not None)
 
-    async def _understand(
-        self, pipeline: PipelineId, recognized: Recognized, correlation_id: UUID
-    ) -> tuple[str | None, SuggestedAnswer | None]:
-        """Translate what was said and, for the meeting, suggest a reply.
-
-        Together rather than one after the other: both start from the same
-        recognized text and each costs the endpoint two to three seconds, so in
-        turn the suggestion would arrive six seconds into a silence the user is
-        expected to fill.
-        """
-        translating = self._processors[pipeline].translate(
-            recognized,
-            correlation_id=correlation_id,
-            pipeline=pipeline,
-            context=self._context,
-        )
-        if pipeline.uses_prompter:
-            return await translating, None
-        return await asyncio.gather(
-            translating,
-            self._answering.suggest(
-                recognized.text, correlation_id=correlation_id, context=self._context
-            ),
-        )
 
     async def _prompt(self, text: str, *, correlation_id: UUID) -> None:
-        """Offer the English phrase to the user, in text and possibly in voice."""
+        """Offer the English phrase, in text and possibly in voice."""
         self._prompter.remember(correlation_id, text)
         if self._prompter.enabled and self._degradation.is_usable(ServiceKind.TTS):
             await self._prompter.play(

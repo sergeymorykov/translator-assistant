@@ -24,6 +24,11 @@ from core.events.conversation import (
     ConversationTurnUpdated,
     ConversationUpdated,
 )
+from core.events.practice import (
+    PracticeAnswerHeard,
+    PracticeQuestionAsked,
+    PracticeStateChanged,
+)
 from core.events.prompter import (
     PlaybackCancelled,
     PrompterEnabledChanged,
@@ -78,6 +83,11 @@ class EventBridge(QObject):
     """What to say back, in English and in Russian."""
     answer_declined = Signal(str, bool)
     """Why there is no suggestion, and whether that was a failure."""
+
+    # Rehearsal.
+    practice_running = Signal(bool, str)
+    practice_question = Signal(str, int)
+    practice_answer = Signal(str, float)
 
     # Prompter playback.
     playback_started = Signal(str)
@@ -144,6 +154,9 @@ class EventBridge(QObject):
             subscribe(AnswerRequested, self._on_answer_pending, policy=_KEEP_ALL),
             subscribe(AnswerSuggested, self._on_answer_suggested, policy=_KEEP_ALL),
             subscribe(AnswerDeclined, self._on_answer_declined, policy=_KEEP_ALL),
+            subscribe(PracticeStateChanged, self._on_practice_state, policy=_KEEP_ALL),
+            subscribe(PracticeQuestionAsked, self._on_practice_question, policy=_KEEP_ALL),
+            subscribe(PracticeAnswerHeard, self._on_practice_answer, policy=_KEEP_ALL),
         ]
 
     def _attach_prompter(self) -> list[Subscription]:
@@ -224,6 +237,15 @@ class EventBridge(QObject):
 
     async def _on_answer_declined(self, event: AnswerDeclined) -> None:
         self.answer_declined.emit(event.reason, event.failed)
+
+    async def _on_practice_state(self, event: PracticeStateChanged) -> None:
+        self.practice_running.emit(event.running, event.reason)
+
+    async def _on_practice_question(self, event: PracticeQuestionAsked) -> None:
+        self.practice_question.emit(event.question, event.index)
+
+    async def _on_practice_answer(self, event: PracticeAnswerHeard) -> None:
+        self.practice_answer.emit(event.answer, event.confidence)
 
     async def _on_playback_started(self, event: PrompterPlaybackStarted) -> None:
         self.playback_started.emit(event.text)

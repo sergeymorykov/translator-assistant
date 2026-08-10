@@ -160,6 +160,27 @@
 - [ ] The notes are lost when the application closes
 - [ ] Suggestions are not recorded in the conversation log or the export
 
+## Phase 10 — Rehearsal
+
+- [x] An interviewer that asks from the meeting notes and follows up on the last
+      answer — live it went "what are you working on" → "what part are you
+      making faster" → "why is backprojection slower", 2.5-3.2 s per question
+- [x] Questions travel the inbound pipeline, so the translation, the suggested
+      reply and the log all work unchanged
+- [x] The user's answer is recognized as English, by a recognizer of its own
+      sharing the one loaded model — the inbound one is busy replaying questions
+- [x] The meeting's outbound pipeline stands down while rehearsing, so English
+      spoken as practice is not translated as though it were Russian
+- [x] The microphone opens for the rehearsal and closes when it ends
+- [x] A voice of its own for the interviewer, and the gate closes the microphone
+      while it speaks so the question is not recorded as the answer to it
+- [ ] The interviewer's voice is downloaded on first use (~60 MB) and there is
+      no sign of that in the interface; the first question just arrives late
+- [ ] Say something about the answer: grammar, word choice, whether it was
+      complete. Rehearsal currently asks, it does not teach
+- [ ] Nothing stops a rehearsal from starting with empty notes, and the
+      questions are then generic
+
 ## Phase 6 — Conversation Manager
 
 - [x] The conversation is recorded as data, not as items in a list widget

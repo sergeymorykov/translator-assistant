@@ -14,6 +14,8 @@ from config import credentials, settings
 from core.models.enums import Language
 from services.answer.answer_provider import AnswerProvider
 from services.answer.claude_answerer import ClaudeAnswerProvider
+from services.practice.claude_interviewer import ClaudeInterviewer
+from services.practice.interviewer import InterviewerProvider
 from services.preloadable import PreloadableProvider
 from services.simulation.scripted_input import ScriptedRecognizer
 from services.stt.mock_provider import MockSpeechToTextProvider
@@ -47,6 +49,10 @@ class Providers:
     tts: TextToSpeechProvider
     answerer: AnswerProvider | None = None
     """None when replies cannot be suggested; the pipeline then only translates."""
+    interviewer: InterviewerProvider | None = None
+    """None when there is nobody to rehearse against."""
+    practice_stt: SpeechToTextProvider | None = None
+    """Recognizes the user's answer in English, which is what they practise."""
     recognition_pool: WhisperModelPool | None = None
     inbound_script: ScriptedRecognizer | None = None
     """The same recognizer, when it also accepts typed phrases."""
@@ -88,8 +94,9 @@ class Providers:
         """Release every engine."""
         for provider in (self.inbound_stt, self.outbound_stt, self.translator, self.tts):
             await provider.aclose()
-        if self.answerer is not None:
-            await self.answerer.aclose()
+        for optional in (self.answerer, self.interviewer, self.practice_stt):
+            if optional is not None:
+                await optional.aclose()
 
 
 def build_providers(
@@ -108,26 +115,43 @@ def build_providers(
     """
     translator = _build_translator(translation, chunk_delay)
     answerer = _build_answerer(translation)
+    interviewer = _build_interviewer(translation)
     tts = _build_tts(engine if synthesis else _MOCK, chunk_delay)
     if not recognition:
-        return _replayed_providers(translator, tts, answerer, chunk_delay)
+        return _replayed_providers(translator, tts, answerer, interviewer, chunk_delay)
 
-    pool = WhisperModelPool(model or ModelSpec())
-    inbound_scripted = ScriptedSpeechToTextProvider(
+    return _recognizing_providers(
+        translator, tts, answerer, interviewer, WhisperModelPool(model or ModelSpec())
+    )
+
+
+def _recognizing_providers(
+    translator: TranslationProvider,
+    tts: TextToSpeechProvider,
+    answerer: AnswerProvider | None,
+    interviewer: InterviewerProvider | None,
+    pool: WhisperModelPool,
+) -> Providers:
+    """Engines that really listen, all sharing one loaded model."""
+    inbound = ScriptedSpeechToTextProvider(
         Language.EN, WhisperSpeechToTextProvider(Language.EN, pool)
     )
-    outbound_scripted = ScriptedSpeechToTextProvider(
+    outbound = ScriptedSpeechToTextProvider(
         Language.RU, WhisperSpeechToTextProvider(Language.RU, pool)
     )
     return Providers(
-        inbound_stt=inbound_scripted,
-        outbound_stt=outbound_scripted,
+        inbound_stt=inbound,
+        outbound_stt=outbound,
         translator=translator,
         tts=tts,
         answerer=answerer,
+        interviewer=interviewer,
+        # Its own recognizer: the inbound one is busy replaying the questions
+        # the rehearsal injects, and would hand out one of those instead.
+        practice_stt=WhisperSpeechToTextProvider(Language.EN, pool),
         recognition_pool=pool,
-        inbound_script=inbound_scripted,
-        outbound_script=outbound_scripted,
+        inbound_script=inbound,
+        outbound_script=outbound,
     )
 
 
@@ -157,6 +181,17 @@ def _build_answerer(enabled: bool) -> AnswerProvider | None:
     if not enabled or not credentials.is_configured():
         return None
     return ClaudeAnswerProvider()
+
+
+def _build_interviewer(enabled: bool) -> InterviewerProvider | None:
+    """Claude when it is configured, nothing otherwise.
+
+    Nothing rather than a scripted stand-in: a rehearsal against three fixed
+    questions teaches the questions, not the answering.
+    """
+    if not enabled or not credentials.is_configured():
+        return None
+    return ClaudeInterviewer()
 
 
 def _build_tts(engine: str, chunk_delay: float) -> TextToSpeechProvider:
@@ -199,6 +234,7 @@ def _replayed_providers(
     translator: TranslationProvider,
     tts: TextToSpeechProvider,
     answerer: AnswerProvider | None,
+    interviewer: InterviewerProvider | None,
     chunk_delay: float,
 ) -> Providers:
     """Engines that replay what they are told, for tests and demonstrations."""
@@ -210,6 +246,8 @@ def _replayed_providers(
         translator=translator,
         tts=tts,
         answerer=answerer,
+        interviewer=interviewer,
+        practice_stt=MockSpeechToTextProvider(Language.EN, chunk_delay=chunk_delay),
         inbound_script=inbound,
         outbound_script=outbound,
     )

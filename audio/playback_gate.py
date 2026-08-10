@@ -27,6 +27,8 @@ import logging
 import time
 
 from core.event_bus import EventBus, OverflowPolicy, Subscription
+from core.events.base import PipelineId
+from core.events.practice import AgentSpeaking
 from core.events.prompter import (
     PlaybackCancelled,
     PrompterPlaybackFinished,
@@ -82,6 +84,7 @@ class PlaybackGate:
             subscribe(PrompterPlaybackStarted, self._on_started, policy=OverflowPolicy.UNBOUNDED),
             subscribe(PrompterPlaybackFinished, self._on_stopped, policy=OverflowPolicy.UNBOUNDED),
             subscribe(PlaybackCancelled, self._on_stopped, policy=OverflowPolicy.UNBOUNDED),
+            subscribe(AgentSpeaking, self._on_agent, policy=OverflowPolicy.UNBOUNDED),
         ]
 
     def stop(self) -> None:
@@ -97,6 +100,15 @@ class PlaybackGate:
         self._quiet_since = None
 
     async def _on_stopped(self, event: PrompterPlaybackFinished | PlaybackCancelled) -> None:
+        self._close_playback()
+
+    async def _on_agent(self, event: AgentSpeaking) -> None:
+        """The rehearsal's interviewer counts as our own audio too."""
+        if event.speaking:
+            await self._on_started(
+                PrompterPlaybackStarted(pipeline=PipelineId.OUTBOUND, text="")
+            )
+            return
         self._close_playback()
 
     def _close_playback(self) -> None:

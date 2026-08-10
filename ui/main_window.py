@@ -24,6 +24,7 @@ from config import settings
 from core.event_bus import EventBus
 from core.events.answer import MeetingBriefChanged
 from core.events.base import PipelineId
+from core.events.practice import PracticeStartRequested, PracticeStopRequested
 from core.events.prompter import PrompterReplayRequested, StopPlaybackRequested
 from core.events.ui import (
     AnswerToggleRequested,
@@ -45,6 +46,7 @@ from ui.panels.brief_panel import BriefPanel
 from ui.panels.conversation_panel import ConversationPanel
 from ui.panels.device_panel import DevicePanel
 from ui.panels.input_panel import InputPanel
+from ui.panels.practice_panel import PracticePanel
 from ui.panels.remote_panel import RemotePanel
 from ui.panels.status_panel import StatusPanel
 from ui.theme import STYLESHEET
@@ -69,6 +71,7 @@ class MainWindow(QMainWindow):
         self._remote = RemotePanel()
         self._answer = AnswerPanel()
         self._brief = BriefPanel()
+        self._practice = PracticePanel()
         self._conversation = ConversationPanel()
         self._devices = DevicePanel()
         self._input = InputPanel()
@@ -121,6 +124,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(column)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._brief, stretch=1)
+        layout.addWidget(self._practice)
         layout.addWidget(self._input)
         layout.addWidget(self._devices)
         return column
@@ -142,6 +146,8 @@ class MainWindow(QMainWindow):
         self._devices.microphone_toggled.connect(self._request_microphone)
         self._brief.brief_changed.connect(self._publish_brief)
         self._answer.answers_toggled.connect(self._request_answers)
+        self._practice.start_requested.connect(self._request_practice_start)
+        self._practice.stop_requested.connect(self._request_practice_stop)
 
     def _connect_bridge(self) -> None:
         """Bus events become what is on screen."""
@@ -160,6 +166,9 @@ class MainWindow(QMainWindow):
         bridge.answer_pending.connect(self._answer.show_thinking)
         bridge.answer_suggested.connect(self._answer.show_answer)
         bridge.answer_declined.connect(self._answer.show_declined)
+        bridge.practice_running.connect(self._practice.show_running)
+        bridge.practice_question.connect(self._practice.show_question)
+        bridge.practice_answer.connect(self._practice.show_answer)
         bridge.turn_recorded.connect(self._conversation.add_turn)
         bridge.turn_updated.connect(self._conversation.update_turn)
         bridge.conversation_cleared.connect(self._on_conversation_cleared)
@@ -207,6 +216,12 @@ class MainWindow(QMainWindow):
 
     def _request_answers(self, enabled: bool) -> None:
         self._bus.publish(AnswerToggleRequested(pipeline=PipelineId.INBOUND, enabled=enabled))
+
+    def _request_practice_start(self) -> None:
+        self._bus.publish(PracticeStartRequested())
+
+    def _request_practice_stop(self) -> None:
+        self._bus.publish(PracticeStopRequested())
 
     def _request_clear(self) -> None:
         self._bus.publish(ConversationClearRequested())
