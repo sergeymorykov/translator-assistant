@@ -41,6 +41,7 @@ def session(
     brief: MeetingBrief | None = None,
     answers: list[str] | None = None,
     timeout: float = 5.0,
+    continuation: float = 0.02,
 ) -> PracticeSession:
     """A rehearsal wired to scripted parts, with no voice and no audio."""
     return PracticeSession(
@@ -50,6 +51,7 @@ def session(
         listener=MockSpeechToTextProvider(Language.EN, transcripts=answers or [ANSWER]),
         voice=None,
         answer_timeout=timeout,
+        continuation=continuation,
     )
 
 
@@ -112,6 +114,51 @@ async def test_the_answer_is_heard_in_english(bus: EventBus) -> None:
 
     heard = cast(list[PracticeAnswerHeard], listener.of(PracticeAnswerHeard))
     assert heard[0].answer == ANSWER
+    practice.stop()
+
+
+async def test_an_answer_said_in_two_breaths_is_one_answer(bus: EventBus) -> None:
+    """A pause inside an answer is not the end of it.
+
+    The segmenter cuts an utterance after a silence tuned for a meeting phrase,
+    so thinking mid-sentence arrived as two. Taken as two, the first half became
+    the answer and the second was recorded as the answer to the next question.
+    """
+    listener = record_all(bus)
+    practice = session(
+        bus, answers=["My research is about", "speeding up CT reconstruction."], continuation=0.2
+    )
+    practice.start()
+    bus.publish(PracticeStartRequested())
+    await until(listener, bus, PracticeQuestionAsked, 1)
+
+    speak(bus)
+    await asyncio.sleep(0.05)
+    speak(bus)
+    await until(listener, bus, PracticeAnswerHeard, 1)
+
+    heard = cast(list[PracticeAnswerHeard], listener.of(PracticeAnswerHeard))
+    assert heard[0].answer == "My research is about speeding up CT reconstruction."
+    practice.stop()
+
+
+async def test_the_tail_of_an_answer_is_not_taken_as_the_next_one(bus: EventBus) -> None:
+    """What the fault looked like: one answer spread over two questions."""
+    listener = record_all(bus)
+    practice = session(
+        bus, answers=["I use CUDA", "for the backprojection step."], continuation=0.2
+    )
+    practice.start()
+    bus.publish(PracticeStartRequested())
+    await until(listener, bus, PracticeQuestionAsked, 1)
+
+    speak(bus)
+    await asyncio.sleep(0.05)
+    speak(bus)
+    await until(listener, bus, PracticeQuestionAsked, 2)
+
+    heard = cast(list[PracticeAnswerHeard], listener.of(PracticeAnswerHeard))
+    assert len(heard) == 1, "the second fragment belongs to the first answer"
     practice.stop()
 
 

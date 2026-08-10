@@ -52,6 +52,7 @@ class PracticeSession:
         listener: SpeechToTextProvider,
         voice: AgentVoice | None = None,
         answer_timeout: float = settings.PRACTICE_ANSWER_TIMEOUT_S,
+        continuation: float = settings.PRACTICE_ANSWER_CONTINUATION_S,
     ) -> None:
         self._bus = bus
         self._interviewer = interviewer
@@ -59,6 +60,7 @@ class PracticeSession:
         self._listener = listener
         self._voice = voice
         self._answer_timeout = answer_timeout
+        self._continuation = continuation
         self._task: asyncio.Task[None] | None = None
         self._heard: asyncio.Queue[UtteranceCaptured] = asyncio.Queue()
         self._asked: list[Exchange] = []
@@ -161,14 +163,15 @@ class PracticeSession:
         """Wait for the user to answer, and recognize it as English."""
         _drain(self._heard)
         try:
-            captured = await asyncio.wait_for(self._heard.get(), timeout=self._answer_timeout)
+            first = await asyncio.wait_for(self._heard.get(), timeout=self._answer_timeout)
         except TimeoutError:
             logger.info("No answer within %.0f s; moving on", self._answer_timeout)
             return ""
-        answer, confidence = await self._recognize(captured)
+        parts = await self._collect(first)
+        answer, confidence = await self._recognize(parts)
         self._bus.publish(
             PracticeAnswerHeard(
-                correlation_id=captured.correlation_id,
+                correlation_id=first.correlation_id,
                 pipeline=PipelineId.OUTBOUND,
                 answer=answer,
                 confidence=confidence,
@@ -176,8 +179,47 @@ class PracticeSession:
         )
         return answer
 
-    async def _recognize(self, captured: UtteranceCaptured) -> tuple[str, float]:
-        """The user's own words, in the language they are practising."""
+    async def _collect(self, first: UtteranceCaptured) -> list[UtteranceCaptured]:
+        """Keep listening: a pause inside an answer does not end the answer.
+
+        The segmenter closes an utterance after a silence tuned for a meeting
+        phrase, so one spoken answer reaches us as several. Stopping at the first
+        of them took half an answer and left the rest to arrive after the next
+        question had been asked, where it was recorded as the answer to that one.
+        Waiting a little longer after each fragment is what tells "still
+        answering" apart from "finished".
+        """
+        parts = [first]
+        while True:
+            try:
+                parts.append(
+                    await asyncio.wait_for(self._heard.get(), timeout=self._continuation)
+                )
+            except TimeoutError:
+                if len(parts) > 1:
+                    logger.info("The answer arrived in %d fragments", len(parts))
+                return parts
+
+    async def _recognize(self, parts: list[UtteranceCaptured]) -> tuple[str, float]:
+        """The user's own words, in the language they are practising.
+
+        Each fragment is recognized on its own and the texts are joined: the
+        pipeline layer does not reach into the audio layer to splice frames, and
+        a fragment is already a whole clause rather than a cut-off word.
+        """
+        texts: list[str] = []
+        scores: list[float] = []
+        for part in parts:
+            text, confidence = await self._transcribe(part)
+            if text.strip():
+                texts.append(text.strip())
+                scores.append(confidence)
+        if not texts:
+            return "", 0.0
+        return " ".join(texts), sum(scores) / len(scores)
+
+    async def _transcribe(self, captured: UtteranceCaptured) -> tuple[str, float]:
+        """The final transcript of one fragment."""
         text, confidence = "", 0.0
         async for chunk in self._listener.transcribe(captured.frame):
             if chunk.is_final:

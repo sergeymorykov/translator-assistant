@@ -21,27 +21,12 @@ from config.prompts import ACADEMIC_TRANSLATION_PROMPT
 from core.models.conversation import ConversationWindow
 from core.models.enums import Language
 from core.models.health import ServiceKind
+from services.claude_reply import is_persona
 from services.errors import ProviderError, ProviderUnavailableError
 
 logger = logging.getLogger(__name__)
 
 _LANGUAGE_NAMES = {Language.RU: "Russian", Language.EN: "English"}
-
-_HIJACK_MARKERS = (
-    "i can't discuss",
-    "i cannot discuss",
-    "i'm kiro",
-    "i am kiro",
-    "i'm an ai assistant",
-    "i cannot help with",
-)
-"""Phrases that mean the reply is not a translation.
-
-An endpoint that injects its own system prompt can make the model answer as
-that persona instead of translating. Treating such a reply as a translation
-would put nonsense on screen and into the conversation memory, so it is
-reported as a provider failure and the pipeline shows the original text.
-"""
 
 
 class ClaudeTranslationProvider:
@@ -187,15 +172,19 @@ def _user_prompt(text: str, target: Language, context: ConversationWindow) -> st
 
 
 def _verify(source: str, translated: str) -> None:
-    """Reject replies that are not translations."""
+    """Reject replies that are not translations.
+
+    An endpoint that injects its own system prompt can make the model answer as
+    that persona instead of translating. Treating such a reply as a translation
+    would put nonsense on screen and into the conversation memory, so it is
+    reported as a provider failure and the pipeline shows the original text.
+    """
     cleaned = translated.strip()
     if not cleaned:
         raise ProviderError(ServiceKind.TRANSLATION, "the model returned nothing")
-    lowered = cleaned.lower()
-    for marker in _HIJACK_MARKERS:
-        if marker in lowered:
-            logger.warning("Translation replaced by an assistant persona: %s", cleaned[:80])
-            raise ProviderError(
-                ServiceKind.TRANSLATION,
-                "the endpoint answered as an assistant instead of translating",
-            )
+    if is_persona(cleaned):
+        logger.warning("Translation replaced by an assistant persona: %s", cleaned[:80])
+        raise ProviderError(
+            ServiceKind.TRANSLATION,
+            "the endpoint answered as an assistant instead of translating",
+        )

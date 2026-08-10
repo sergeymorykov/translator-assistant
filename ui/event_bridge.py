@@ -1,8 +1,10 @@
 """Bridge between the event bus and Qt.
 
 Widgets must not know event types or the order stages run in - that is business
-logic, and ARCHITECTURE.md keeps it out of the UI. This bridge is the only UI
-object subscribed to the bus; it re-emits what happened as Qt signals.
+logic, and ARCHITECTURE.md keeps it out of the UI. This bridge re-emits what
+happened as Qt signals, and nothing else in the interface touches the bus: the
+separate window's signals live in :mod:`ui.text_desk_bridge`, which this one
+owns and attaches, so subscription still happens in exactly one place.
 
 It runs inside the qasync loop, which is the Qt thread, so emitting directly
 from the handlers is safe.
@@ -52,6 +54,7 @@ from core.events.translation import (
     TranslationPartial,
     TranslationSkipped,
 )
+from ui.text_desk_bridge import TextDeskBridge
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +123,8 @@ class EventBridge(QObject):
         super().__init__(parent)
         self._bus = bus
         self._subscriptions: list[Subscription] = []
+        self.text_desk = TextDeskBridge(bus, self)
+        """The separate window's own signals, attached and released with this."""
 
     def attach(self) -> None:
         """Subscribe to everything the interface displays."""
@@ -129,6 +134,7 @@ class EventBridge(QObject):
             *self._attach_pipelines(),
             *self._attach_prompter(),
             *self._attach_status(),
+            *self.text_desk.subscribe(),
         ]
 
     def detach(self) -> None:

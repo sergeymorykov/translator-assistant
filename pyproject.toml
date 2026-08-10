@@ -52,9 +52,10 @@ translator-assistant = "main:main"
 
 [tool.setuptools]
 packages = ["app", "audio", "config", "core", "core.events", "core.models", "pipeline",
-            "services", "services.conversation", "services.latency", "services.simulation",
-            "services.stt", "services.translation", "services.tts", "ui", "ui.panels",
-            "ui.widgets"]
+            "services", "services.answer", "services.conversation", "services.latency",
+            "services.meeting", "services.practice", "services.simulation", "services.stt",
+            "services.text_desk", "services.translation", "services.tts", "ui", "ui.dialogs",
+            "ui.panels", "ui.widgets"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

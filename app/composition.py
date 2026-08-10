@@ -23,6 +23,7 @@ from services.latency import LatencyMonitor
 from services.meeting import MeetingBrief
 from services.practice.voice import AgentVoice, build_agent_voice
 from services.simulation import ScriptedInput
+from services.text_desk import TextDesk
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,9 @@ class Application:
         self.latency = LatencyMonitor(self.bus)
         self.scripted_input = self._build_scripted_input()
         self.practice = self._build_practice()
+        # Always assembled, even without an endpoint: a desk that says it cannot
+        # work is something the window can show, a button that does nothing is not.
+        self.text_desk = TextDesk(self.bus, provider=self.providers.text_desk)
         self.controller = PipelineController(
             self.bus,
             inbound_stt=self.providers.inbound_stt,
@@ -104,6 +108,7 @@ class Application:
             self.scripted_input.start()
         if self.practice is not None:
             self.practice.start()
+        self.text_desk.start()
         self.controller.attach()
         await self.controller.start()
         if self.audio is not None:
@@ -119,6 +124,7 @@ class Application:
             self.audio.stop()
         await self.controller.stop()
         self.controller.detach()
+        self.text_desk.stop()
         if self.practice is not None:
             self.practice.stop()
         if self.scripted_input is not None:

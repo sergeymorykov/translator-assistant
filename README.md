@@ -375,6 +375,48 @@ so a question and the reply suggested for it are told apart by ear. The
 microphone is muted while it speaks — otherwise it records the question as the
 answer to it.
 
+An answer is finished when the person stops talking, not when they pause. The
+segmenter ends an utterance after `VAD_SILENCE_TO_END_MS`, which is right for a
+phrase said in a meeting and wrong for an answer being thought through: one
+answer arrived as two, the first half was taken as the answer, and the second
+arrived while the next question was being asked and was recorded as the answer
+to that one. The rehearsal therefore keeps listening for
+`PRACTICE_ANSWER_CONTINUATION_S` after each fragment, and joins what it hears
+into one answer.
+
+## Working with a text
+
+"Работа с текстом" opens a second window over the meeting. It is not about the
+conversation: it is for a text that turns up during one — an abstract, a
+paragraph of a paper, a message — and has to be understood before it can be
+talked about. The window is not modal, so the meeting behind it carries on being
+translated, and what was pasted stays there when it is closed.
+
+Two columns, because a text raises two separate questions.
+
+**Перевод** translates the whole of it in the academic style, without
+summarizing or omitting anything. Nothing is chosen: the direction is read from
+the text, Russian into English and English into Russian, and the window says
+which way it went. It counts words rather than letters — a Russian paragraph
+about Computer Science has more Latin letters in it than Cyrillic ones, and is
+still Russian.
+
+**Разбор текста** answers what the text deals with and what its author says
+about it, in English at B1. That level is the point of the column rather than a
+limitation of it: the answer is read out loud to somebody who has not seen the
+text, so it has to be sayable without stumbling and understood the first time.
+The terminology of the text is kept — it is what the conversation will be
+about — and everything around it is plain.
+
+Both go to the same endpoint as everything else, with a budget of their own: a
+pasted passage is orders of magnitude longer than an utterance, so
+`TEXT_DESK_MAX_TOKENS` and `TEXT_DESK_DEADLINE_S` are measured in whole texts and
+minutes. Neither is on the meeting's latency path, and each runs as its own task:
+one column waiting never stops the other, or the conversation.
+
+Without a configured key the window still opens and says it cannot work.
+A translation of a paper is not something to offer a placeholder for.
+
 ## The conversation
 
 Every turn of both speakers is recorded, including one whose translation failed —

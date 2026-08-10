@@ -179,12 +179,41 @@
 - [x] The microphone opens for the rehearsal and closes when it ends
 - [x] A voice of its own for the interviewer, and the gate closes the microphone
       while it speaks so the question is not recorded as the answer to it
+- [x] A pause inside an answer no longer ends it. The segmenter cuts an
+      utterance after 900 ms, so thinking mid-sentence split one answer in two:
+      the first half was taken as the answer and the second arrived after the
+      next question had been asked and was recorded as the answer to that one.
+      The rehearsal now keeps listening for `PRACTICE_ANSWER_CONTINUATION_S`
+      after each fragment and joins them
 - [ ] The interviewer's voice is downloaded on first use (~60 MB) and there is
       no sign of that in the interface; the first question just arrives late
 - [ ] Say something about the answer: grammar, word choice, whether it was
       complete. Rehearsal currently asks, it does not teach
 - [ ] Nothing stops a rehearsal from starting with empty notes, and the
       questions are then generic
+
+## Phase 11 — Working with a text
+
+- [x] A window over the meeting, opened from the button next to "Завершить".
+      Not modal and not cleared when it is closed: the conversation behind it
+      keeps being translated, and a text is usually wanted next to the
+      conversation that produced it
+- [x] Academic translation of a whole pasted passage, with its own token budget
+      and deadline — the conversational ones would truncate a paragraph
+- [x] The direction is read from the text and stated back, so nobody picks a
+      language. Counted in words, not letters: a Russian paragraph about
+      Computer Science has more Latin letters in it than Cyrillic ones
+- [x] The range of questions a text deals with and the author's positions on
+      them, in English at B1 — it is read out loud to somebody who has not seen
+      the text
+- [x] The two columns run as separate tasks: one waiting never blocks the other,
+      and neither blocks the meeting
+- [x] Without a key the window says so rather than doing nothing
+- [ ] The pasted texts are lost when the application closes
+- [ ] Measure how long a real paper's worth of text takes, and whether
+      `TEXT_DESK_MAX_CHARS` is the right place to cut
+- [ ] Speak the analysis with the prompter, so it can be rehearsed rather than
+      only read
 
 ## Phase 6 — Conversation Manager
 

@@ -23,6 +23,9 @@ from services.stt.model_pool import ModelSpec, WhisperModelPool
 from services.stt.scripted_provider import ScriptedSpeechToTextProvider
 from services.stt.stt_provider import SpeechToTextProvider
 from services.stt.whisper_provider import WhisperSpeechToTextProvider
+from services.text_desk.claude_text_desk import ClaudeTextDesk
+from services.text_desk.mock_text_desk import MockTextDesk
+from services.text_desk.text_desk_provider import TextDeskProvider
 from services.translation.claude_translator import ClaudeTranslationProvider
 from services.translation.mock_translator import MockTranslationProvider
 from services.translation.translator import TranslationProvider
@@ -53,6 +56,8 @@ class Providers:
     """None when there is nobody to rehearse against."""
     practice_stt: SpeechToTextProvider | None = None
     """Recognizes the user's answer in English, which is what they practise."""
+    text_desk: TextDeskProvider | None = None
+    """None when a pasted text cannot be worked on; the meeting is unaffected."""
     recognition_pool: WhisperModelPool | None = None
     inbound_script: ScriptedRecognizer | None = None
     """The same recognizer, when it also accepts typed phrases."""
@@ -80,6 +85,7 @@ class Providers:
         if isinstance(self.translator, PreloadableProvider) and not await self.translator.preload():
             logger.warning("Translation is unavailable; the recognized text is what is shown")
         await self._preload_answerer()
+        await self._preload_text_desk()
         return ready
 
     async def _preload_answerer(self) -> None:
@@ -90,11 +96,24 @@ class Providers:
         if isinstance(answerer, PreloadableProvider) and not await answerer.preload():
             logger.warning("Replies cannot be suggested; the conversation is still translated")
 
+    async def _preload_text_desk(self) -> None:
+        """Build its client at start-up too.
+
+        Left until the first pasted text, constructing it would block the event
+        loop for the best part of a second - in the middle of a meeting, which
+        is exactly when the window gets opened.
+        """
+        desk = self.text_desk
+        if desk is None:
+            return
+        if isinstance(desk, PreloadableProvider) and not await desk.preload():
+            logger.warning("Texts cannot be worked on; the meeting is unaffected")
+
     async def aclose(self) -> None:
         """Release every engine."""
         for provider in (self.inbound_stt, self.outbound_stt, self.translator, self.tts):
             await provider.aclose()
-        for optional in (self.answerer, self.interviewer, self.practice_stt):
+        for optional in (self.answerer, self.interviewer, self.practice_stt, self.text_desk):
             if optional is not None:
                 await optional.aclose()
 
@@ -116,12 +135,13 @@ def build_providers(
     translator = _build_translator(translation, chunk_delay)
     answerer = _build_answerer(translation)
     interviewer = _build_interviewer(translation)
+    desk = _build_text_desk(translation)
     tts = _build_tts(engine if synthesis else _MOCK, chunk_delay)
     if not recognition:
-        return _replayed_providers(translator, tts, answerer, interviewer, chunk_delay)
+        return _replayed_providers(translator, tts, answerer, interviewer, desk, chunk_delay)
 
     return _recognizing_providers(
-        translator, tts, answerer, interviewer, WhisperModelPool(model or ModelSpec())
+        translator, tts, answerer, interviewer, desk, WhisperModelPool(model or ModelSpec())
     )
 
 
@@ -130,6 +150,7 @@ def _recognizing_providers(
     tts: TextToSpeechProvider,
     answerer: AnswerProvider | None,
     interviewer: InterviewerProvider | None,
+    desk: TextDeskProvider | None,
     pool: WhisperModelPool,
 ) -> Providers:
     """Engines that really listen, all sharing one loaded model."""
@@ -149,6 +170,7 @@ def _recognizing_providers(
         # Its own recognizer: the inbound one is busy replaying the questions
         # the rehearsal injects, and would hand out one of those instead.
         practice_stt=WhisperSpeechToTextProvider(Language.EN, pool),
+        text_desk=desk,
         recognition_pool=pool,
         inbound_script=inbound,
         outbound_script=outbound,
@@ -194,6 +216,17 @@ def _build_interviewer(enabled: bool) -> InterviewerProvider | None:
     return ClaudeInterviewer()
 
 
+def _build_text_desk(enabled: bool) -> TextDeskProvider | None:
+    """Claude when it is configured, nothing otherwise.
+
+    Nothing rather than the mock: its output is a marked copy of the input,
+    which as a translation of a paper would be worse than an empty field.
+    """
+    if not enabled or not credentials.is_configured():
+        return None
+    return ClaudeTextDesk()
+
+
 def _build_tts(engine: str, chunk_delay: float) -> TextToSpeechProvider:
     """The voice the prompter speaks with.
 
@@ -235,6 +268,7 @@ def _replayed_providers(
     tts: TextToSpeechProvider,
     answerer: AnswerProvider | None,
     interviewer: InterviewerProvider | None,
+    desk: TextDeskProvider | None,
     chunk_delay: float,
 ) -> Providers:
     """Engines that replay what they are told, for tests and demonstrations."""
@@ -248,6 +282,7 @@ def _replayed_providers(
         answerer=answerer,
         interviewer=interviewer,
         practice_stt=MockSpeechToTextProvider(Language.EN, chunk_delay=chunk_delay),
+        text_desk=desk or MockTextDesk(),
         inbound_script=inbound,
         outbound_script=outbound,
     )

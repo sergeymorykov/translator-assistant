@@ -1,0 +1,446 @@
+"""The text desk: the direction, the provider, the coordinator and the window."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any, cast
+
+import pytest
+
+from core.event_bus import EventBus
+from core.events.text_desk import (
+    TextAnalysisRequested,
+    TextAnalyzed,
+    TextDeskFailed,
+    TextTranslated,
+    TextTranslationRequested,
+)
+from core.models.enums import Language
+from core.models.text_desk import TextTool
+from services.errors import ProviderError, ProviderUnavailableError
+from services.text_desk import (
+    ClaudeTextDesk,
+    MockTextDesk,
+    TextDesk,
+    TextDeskProvider,
+    detect_source,
+)
+from tests.conftest import Recorder, SignalSpy, record_all
+
+RUSSIAN = "Работа посвящена ускорению реконструкции изображений."
+ENGLISH = "The paper is about speeding up image reconstruction."
+
+
+# -- the SDK, faked --------------------------------------------------------
+
+
+class FakeReply:
+    """What the SDK hands back for a non-streaming request."""
+
+    def __init__(self, text: str) -> None:
+        self.content = [type("Block", (), {"text": text})()]
+
+
+class FakeMessages:
+    def __init__(self, text: str, *, error: Exception | None = None, delay: float = 0.0) -> None:
+        self._text = text
+        self._error = error
+        self._delay = delay
+        self.calls: list[dict[str, Any]] = []
+
+    async def create(self, **kwargs: Any) -> FakeReply:
+        self.calls.append(kwargs)
+        if self._delay:
+            await asyncio.sleep(self._delay)
+        if self._error is not None:
+            raise self._error
+        return FakeReply(self._text)
+
+
+class FakeClient:
+    def __init__(self, text: str, *, error: Exception | None = None, delay: float = 0.0) -> None:
+        self.messages = FakeMessages(text, error=error, delay=delay)
+        self.closed = False
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+def desk(text: str, *, error: Exception | None = None) -> tuple[ClaudeTextDesk, FakeClient]:
+    """A desk wired to a fake client."""
+    client = FakeClient(text, error=error)
+    return ClaudeTextDesk(client=client), client
+
+
+async def until(recorder: Recorder, bus: EventBus, event: type, count: int) -> None:
+    async def wait() -> None:
+        while recorder.count(event) < count:
+            await asyncio.sleep(0.005)
+            await bus.drain()
+
+    await asyncio.wait_for(wait(), timeout=10)
+
+
+# -- which way round -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (RUSSIAN, Language.RU),
+        (ENGLISH, Language.EN),
+        ("Мы используем CUDA и OpenMP для backprojection", Language.RU),
+        ("We call it асинхронный in Russian", Language.EN),
+        ("", Language.EN),
+        ("for (int i = 0; i < n; ++i) { sum += a[i]; }", Language.EN),
+    ],
+)
+def test_the_direction_is_read_from_the_text(text: str, expected: Language) -> None:
+    """The user pastes and presses one button; nobody picks a language."""
+    assert detect_source(text) is expected
+
+
+# -- the provider ----------------------------------------------------------
+
+
+def test_the_protocol_is_satisfied() -> None:
+    assert isinstance(MockTextDesk(), TextDeskProvider)
+    assert isinstance(desk("")[0], TextDeskProvider)
+
+
+async def test_a_russian_text_comes_back_in_english() -> None:
+    provider, client = desk(ENGLISH)
+
+    translated = await provider.translate(RUSSIAN)
+
+    assert translated.text == ENGLISH
+    assert translated.source is Language.RU
+    assert translated.target is Language.EN
+    assert "into English" in str(client.messages.calls[0]["messages"][0]["content"])
+
+
+async def test_an_english_text_comes_back_in_russian() -> None:
+    provider, client = desk(RUSSIAN)
+
+    translated = await provider.translate(ENGLISH)
+
+    assert translated.source is Language.EN
+    assert translated.target is Language.RU
+    assert "into Russian" in str(client.messages.calls[0]["messages"][0]["content"])
+
+
+async def test_the_translation_uses_the_academic_prompt() -> None:
+    from config.prompts import TEXT_TRANSLATION_PROMPT
+
+    provider, client = desk(ENGLISH)
+    await provider.translate(RUSSIAN)
+
+    assert client.messages.calls[0]["system"] == TEXT_TRANSLATION_PROMPT
+
+
+async def test_the_analysis_asks_for_readable_english() -> None:
+    """It is read out loud to somebody who has not seen the text."""
+    from config.prompts import TEXT_ANALYSIS_PROMPT
+
+    provider, client = desk("What the text is about:\n- speed")
+    answer = await provider.analyze(RUSSIAN)
+
+    assert answer.startswith("What the text is about:")
+    system = str(client.messages.calls[0]["system"])
+    assert system == TEXT_ANALYSIS_PROMPT
+    assert "B1" in system
+
+
+async def test_a_whole_text_is_allowed_to_be_long() -> None:
+    """A passage is not an utterance; the utterance limits would truncate it."""
+    from config import settings
+
+    provider, client = desk(ENGLISH)
+    await provider.translate(RUSSIAN)
+
+    assert client.messages.calls[0]["max_tokens"] == settings.TEXT_DESK_MAX_TOKENS
+    assert settings.TEXT_DESK_MAX_TOKENS > settings.TRANSLATION_MAX_TOKENS
+
+
+async def test_a_transport_failure_becomes_a_provider_failure() -> None:
+    provider, _ = desk("", error=RuntimeError("connection reset"))
+
+    with pytest.raises(ProviderError, match="translation failed"):
+        await provider.translate(RUSSIAN)
+
+
+async def test_an_empty_reply_is_a_failure() -> None:
+    provider, _ = desk("   ")
+
+    with pytest.raises(ProviderError, match="returned nothing"):
+        await provider.analyze(RUSSIAN)
+
+
+async def test_an_assistant_persona_is_rejected() -> None:
+    """The user copies this out or reads it aloud; a fluent non-answer is invisible."""
+    provider, _ = desk("I'm Kiro and I cannot help with that.")
+
+    with pytest.raises(ProviderError, match="assistant"):
+        await provider.translate(RUSSIAN)
+
+
+async def test_a_reply_that_never_arrives_is_given_up_on() -> None:
+    client = FakeClient(ENGLISH, delay=1.0)
+    provider = ClaudeTextDesk(client=client, deadline=0.05)
+
+    with pytest.raises(ProviderError, match="longer than"):
+        await provider.translate(RUSSIAN)
+
+
+async def test_a_closed_desk_refuses_work() -> None:
+    provider, client = desk(ENGLISH)
+    await provider.aclose()
+
+    assert client.closed
+    with pytest.raises(ProviderUnavailableError):
+        await provider.translate(RUSSIAN)
+
+
+# -- the coordinator -------------------------------------------------------
+
+
+def running(bus: EventBus, *, provider: TextDeskProvider | None = None, **kwargs: Any) -> TextDesk:
+    """A started desk on the mock provider unless told otherwise."""
+    instance = TextDesk(bus, provider=provider or MockTextDesk(), **kwargs)
+    instance.start()
+    return instance
+
+
+async def test_a_pasted_text_comes_back_translated(bus: EventBus) -> None:
+    listener = record_all(bus)
+    instance = running(bus)
+
+    bus.publish(TextTranslationRequested(text=RUSSIAN))
+    await until(listener, bus, TextTranslated, 1)
+
+    translated = cast(list[TextTranslated], listener.of(TextTranslated))[0]
+    assert RUSSIAN in translated.translation.text
+    assert translated.translation.target is Language.EN
+    instance.stop()
+
+
+async def test_a_pasted_text_comes_back_analyzed(bus: EventBus) -> None:
+    listener = record_all(bus)
+    instance = running(bus)
+
+    bus.publish(TextAnalysisRequested(text=ENGLISH))
+    await until(listener, bus, TextAnalyzed, 1)
+
+    assert "What the author says" in cast(
+        list[TextAnalyzed], listener.of(TextAnalyzed)
+    )[0].analysis
+    instance.stop()
+
+
+async def test_the_two_tools_do_not_wait_for_each_other(bus: EventBus) -> None:
+    """One column being slow must not freeze the other, nor the meeting."""
+    listener = record_all(bus)
+    instance = running(bus, provider=MockTextDesk(delay=0.05))
+
+    bus.publish(TextTranslationRequested(text=RUSSIAN))
+    bus.publish(TextAnalysisRequested(text=RUSSIAN))
+    await until(listener, bus, TextAnalyzed, 1)
+    await until(listener, bus, TextTranslated, 1)
+
+    assert listener.count(TextTranslated) == 1
+    instance.stop()
+
+
+async def test_an_empty_text_is_refused_rather_than_sent(bus: EventBus) -> None:
+    listener = record_all(bus)
+    instance = running(bus)
+
+    bus.publish(TextTranslationRequested(text="   "))
+    await until(listener, bus, TextDeskFailed, 1)
+
+    failure = cast(list[TextDeskFailed], listener.of(TextDeskFailed))[0]
+    assert failure.tool is TextTool.TRANSLATION
+    instance.stop()
+
+
+async def test_without_an_endpoint_it_says_so(bus: EventBus) -> None:
+    """A button that does nothing is worse than one that explains itself."""
+    listener = record_all(bus)
+    instance = TextDesk(bus, provider=None)
+    instance.start()
+
+    bus.publish(TextAnalysisRequested(text=ENGLISH))
+    await until(listener, bus, TextDeskFailed, 1)
+
+    failure = cast(list[TextDeskFailed], listener.of(TextDeskFailed))[0]
+    assert failure.tool is TextTool.ANALYSIS
+    assert "not configured" in failure.reason
+    instance.stop()
+
+
+async def test_a_provider_failure_reaches_the_column_that_waited(bus: EventBus) -> None:
+    listener = record_all(bus)
+    offline = MockTextDesk(available=False)
+    instance = running(bus, provider=offline)
+
+    bus.publish(TextTranslationRequested(text=RUSSIAN))
+    await until(listener, bus, TextDeskFailed, 1)
+
+    assert cast(list[TextDeskFailed], listener.of(TextDeskFailed))[0].tool is TextTool.TRANSLATION
+    instance.stop()
+
+
+async def test_too_much_text_is_cut_rather_than_refused(bus: EventBus) -> None:
+    listener = record_all(bus)
+    provider = MockTextDesk()
+    instance = running(bus, provider=provider, max_chars=50)
+
+    bus.publish(TextTranslationRequested(text="слово " * 100))
+    await until(listener, bus, TextTranslated, 1)
+
+    assert len(provider.last_text) <= 50
+    instance.stop()
+
+
+async def test_a_second_request_replaces_the_one_being_waited_for(bus: EventBus) -> None:
+    """The user pasted something else; the old answer is no longer wanted."""
+    listener = record_all(bus)
+    instance = running(bus, provider=MockTextDesk(delay=0.05))
+
+    bus.publish(TextTranslationRequested(text=RUSSIAN))
+    await bus.drain()
+    bus.publish(TextTranslationRequested(text=ENGLISH))
+    await until(listener, bus, TextTranslated, 1)
+    await asyncio.sleep(0.1)
+    await bus.drain()
+
+    translated = cast(list[TextTranslated], listener.of(TextTranslated))
+    assert len(translated) == 1
+    assert ENGLISH in translated[0].translation.text
+    instance.stop()
+
+
+async def test_stopping_abandons_the_work(bus: EventBus) -> None:
+    listener = record_all(bus)
+    instance = running(bus, provider=MockTextDesk(delay=0.1))
+
+    bus.publish(TextTranslationRequested(text=RUSSIAN))
+    await bus.drain()
+    instance.stop()
+    await asyncio.sleep(0.15)
+    await bus.drain()
+
+    assert listener.count(TextTranslated) == 0
+
+
+# -- the window ------------------------------------------------------------
+
+
+def test_the_column_asks_for_the_text_that_was_pasted(qt_app: object) -> None:
+    from ui.widgets.text_tool import TextToolColumn
+
+    column = TextToolColumn(
+        "Перевод", hint="", action="Перевести", source_label="", result_label=""
+    )
+    spy = SignalSpy()
+    column.submitted.connect(spy)
+
+    column._source.setPlainText(RUSSIAN)
+    column._run.click()
+
+    assert spy.last == (RUSSIAN,)
+    assert not column._run.isEnabled(), "the wait has to be visible"
+
+
+def test_an_empty_column_asks_for_nothing(qt_app: object) -> None:
+    from ui.widgets.text_tool import TextToolColumn
+
+    column = TextToolColumn(
+        "Перевод", hint="", action="Перевести", source_label="", result_label=""
+    )
+    spy = SignalSpy()
+    column.submitted.connect(spy)
+
+    column._run.click()
+
+    assert not spy.calls
+    assert column._run.isEnabled()
+
+
+def test_the_column_shows_the_answer_and_frees_the_button(qt_app: object) -> None:
+    from ui.widgets.text_tool import TextToolColumn
+
+    column = TextToolColumn(
+        "Перевод", hint="", action="Перевести", source_label="", result_label=""
+    )
+    column._source.setPlainText(RUSSIAN)
+    column._run.click()
+
+    column.show_result(ENGLISH, note="русский → английский")
+
+    assert column.result_text == ENGLISH
+    assert column._run.isEnabled()
+    assert "английский" in column._state.text()
+
+
+def test_a_failure_keeps_the_previous_answer(qt_app: object) -> None:
+    """Losing a translation to a network blip would punish the wrong person."""
+    from ui.widgets.text_tool import TextToolColumn
+
+    column = TextToolColumn(
+        "Перевод", hint="", action="Перевести", source_label="", result_label=""
+    )
+    column.show_result(ENGLISH)
+
+    column.show_failure("the endpoint is not configured")
+
+    assert column.result_text == ENGLISH
+    assert "не удалось" in column._state.text()
+
+
+def test_the_dialog_puts_a_failure_in_the_column_that_waited(qt_app: object) -> None:
+    from ui.dialogs.text_desk_dialog import TextDeskDialog
+
+    dialog = TextDeskDialog()
+
+    dialog.show_failure(TextTool.ANALYSIS, "the endpoint is not configured")
+
+    assert "не удалось" in dialog._analysis._state.text()
+    assert "не удалось" not in dialog._translation._state.text()
+
+
+def test_the_dialog_states_the_direction_it_translated_in(qt_app: object) -> None:
+    from ui.dialogs.text_desk_dialog import TextDeskDialog
+
+    dialog = TextDeskDialog()
+
+    dialog.show_translation(ENGLISH, Language.RU, Language.EN)
+
+    assert dialog._translation.result_text == ENGLISH
+    assert "русский → английский" in dialog._translation._state.text()
+
+
+async def test_the_bridge_reports_the_translation(bus: EventBus, bridge: Any) -> None:
+    from core.models.text_desk import TranslatedText
+
+    spy = SignalSpy()
+    bridge.text_desk.translated.connect(spy)
+
+    bus.publish(
+        TextTranslated(
+            translation=TranslatedText(text=ENGLISH, source=Language.RU, target=Language.EN)
+        )
+    )
+    await bus.drain()
+
+    assert spy.last == (ENGLISH, Language.RU, Language.EN)
+
+
+async def test_the_bridge_reports_a_failure(bus: EventBus, bridge: Any) -> None:
+    spy = SignalSpy()
+    bridge.text_desk.failed.connect(spy)
+
+    bus.publish(TextDeskFailed(tool=TextTool.ANALYSIS, reason="offline"))
+    await bus.drain()
+
+    assert spy.last == (TextTool.ANALYSIS, "offline")

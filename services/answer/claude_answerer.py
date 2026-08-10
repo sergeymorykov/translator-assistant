@@ -17,14 +17,12 @@ from core.models.answer import SuggestedAnswer
 from core.models.conversation import ConversationWindow
 from core.models.health import ServiceKind
 from services.claude_client import build_client
+from services.claude_reply import is_persona, text_of
 from services.errors import ProviderError, ProviderUnavailableError
 
 logger = logging.getLogger(__name__)
 
 _EMPTY = SuggestedAnswer(english="", russian="")
-
-_HIJACK_MARKERS = ("i'm kiro", "i am kiro", "i cannot help with", "i can't discuss")
-"""The endpoint answering as its own persona instead of doing the work."""
 
 
 class ClaudeAnswerProvider:
@@ -83,7 +81,7 @@ class ClaudeAnswerProvider:
             ) from error
         except Exception as error:
             raise ProviderError(ServiceKind.TRANSLATION, f"suggestion failed: {error}") from error
-        return _parse(_text_of(reply))
+        return _parse(text_of(reply))
 
     async def aclose(self) -> None:
         """Release the HTTP client."""
@@ -117,12 +115,6 @@ def _prompt(question: str, brief: str, context: ConversationWindow) -> str:
     return "\n\n".join(parts)
 
 
-def _text_of(reply: Any) -> str:
-    """The text of a reply, whatever shape the SDK returned it in."""
-    blocks = getattr(reply, "content", None) or []
-    return "".join(str(getattr(block, "text", "")) for block in blocks)
-
-
 def _parse(reply: str) -> SuggestedAnswer:
     """Split the two languages apart, or decide there is no answer.
 
@@ -133,7 +125,7 @@ def _parse(reply: str) -> SuggestedAnswer:
     lowered = cleaned.lower()
     if not cleaned or NO_ANSWER.lower() in lowered:
         return _EMPTY
-    if any(marker in lowered for marker in _HIJACK_MARKERS):
+    if is_persona(cleaned):
         logger.warning("Suggestion replaced by an assistant persona: %s", cleaned[:80])
         raise ProviderError(
             ServiceKind.TRANSLATION, "the endpoint answered as an assistant"

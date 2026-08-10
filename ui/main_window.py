@@ -26,6 +26,7 @@ from core.events.answer import MeetingBriefChanged
 from core.events.base import PipelineId
 from core.events.practice import PracticeStartRequested, PracticeStopRequested
 from core.events.prompter import PrompterReplayRequested, StopPlaybackRequested
+from core.events.text_desk import TextAnalysisRequested, TextTranslationRequested
 from core.events.ui import (
     AnswerToggleRequested,
     ConversationClearRequested,
@@ -39,6 +40,7 @@ from core.events.ui import (
 )
 from core.models.audio import AudioDeviceInfo
 from core.models.enums import AudioDeviceRole, PlaybackStopReason
+from ui.dialogs.text_desk_dialog import TextDeskDialog
 from ui.event_bridge import EventBridge
 from ui.panels.answer_panel import AnswerPanel
 from ui.panels.brief_panel import BriefPanel
@@ -75,6 +77,14 @@ class MainWindow(QMainWindow):
         self._status = StatusPanel()
         self._start = QPushButton("Начать встречу")
         self._stop = QPushButton("Завершить")
+        self._text_desk_button = QPushButton("Работа с текстом")
+        self._text_desk_button.setToolTip(
+            "Перевести вставленный текст и понять, о чём он. Отдельное окно поверх этого."
+        )
+        # Built with the window rather than on the first click: it is wired to
+        # the bridge once, and an answer that arrives while it is closed is then
+        # already in it when it is opened again.
+        self._text_desk = TextDeskDialog(self)
 
         self.setCentralWidget(self._build_layout())
         self.statusBar().addPermanentWidget(self._status, 1)
@@ -117,6 +127,7 @@ class MainWindow(QMainWindow):
         controls = QHBoxLayout()
         controls.addWidget(self._start)
         controls.addWidget(self._stop)
+        controls.addWidget(self._text_desk_button)
         controls.addStretch(1)
         return controls
 
@@ -147,6 +158,9 @@ class MainWindow(QMainWindow):
         self._answer.answers_toggled.connect(self._request_answers)
         self._practice.start_requested.connect(self._request_practice_start)
         self._practice.stop_requested.connect(self._request_practice_stop)
+        self._text_desk_button.clicked.connect(self._text_desk.bring_to_front)
+        self._text_desk.translation_requested.connect(self._request_text_translation)
+        self._text_desk.analysis_requested.connect(self._request_text_analysis)
 
     def _connect_bridge(self) -> None:
         """Bus events become what is on screen."""
@@ -168,6 +182,9 @@ class MainWindow(QMainWindow):
         bridge.practice_running.connect(self._practice.show_running)
         bridge.practice_question.connect(self._practice.show_question)
         bridge.practice_answer.connect(self._practice.show_answer)
+        bridge.text_desk.translated.connect(self._text_desk.show_translation)
+        bridge.text_desk.analyzed.connect(self._text_desk.show_analysis)
+        bridge.text_desk.failed.connect(self._text_desk.show_failure)
         bridge.turn_recorded.connect(self._conversation.add_turn)
         bridge.turn_updated.connect(self._conversation.update_turn)
         bridge.conversation_cleared.connect(self._on_conversation_cleared)
@@ -218,6 +235,12 @@ class MainWindow(QMainWindow):
 
     def _request_practice_stop(self) -> None:
         self._bus.publish(PracticeStopRequested())
+
+    def _request_text_translation(self, text: str) -> None:
+        self._bus.publish(TextTranslationRequested(text=text))
+
+    def _request_text_analysis(self, text: str) -> None:
+        self._bus.publish(TextAnalysisRequested(text=text))
 
     def _request_clear(self) -> None:
         self._bus.publish(ConversationClearRequested())

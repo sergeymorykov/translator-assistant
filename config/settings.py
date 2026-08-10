@@ -152,9 +152,44 @@ INTERVIEWER_DEADLINE_S = 8.0
 # person who has nothing to say, so this is generous; the button moves on sooner.
 PRACTICE_ANSWER_TIMEOUT_S = 60.0
 
+# How long the rehearsal keeps listening after a fragment of an answer before
+# deciding the answer is over.
+#
+# The segmenter ends an utterance after VAD_SILENCE_TO_END_MS of silence, which
+# is right for a meeting phrase and wrong for a rehearsed answer: a pause to
+# think mid-sentence split one answer in two. The first half was taken as the
+# answer, and the second arrived while the next question was being asked and was
+# recorded as the answer to that one instead.
+#
+# Longer than the segmenter's pause on purpose - it has to outlast the silence
+# that ended the fragment - and short enough that the next question does not
+# feel delayed.
+PRACTICE_ANSWER_CONTINUATION_S = 2.5
+
 # A voice of its own, so the question and the suggested reply are told apart by
 # ear rather than by reading the screen.
 AGENT_VOICE = "en_US-ryan-medium"
+
+# Working with a text that is not part of the conversation: a passage to
+# translate, or one to be summed up before talking about it. Both are pasted by
+# hand and read afterwards, so nothing here is on the meeting's latency path -
+# the budget is the user's patience, not two seconds.
+TEXT_DESK_MODEL = TRANSLATION_MODEL
+
+# A pasted passage is orders of magnitude longer than an utterance, and a
+# translation is about as long as its original.
+TEXT_DESK_MAX_TOKENS = 4096
+
+# How much text is accepted at once. Beyond this the reply would not fit in the
+# token budget anyway, and the wait stops being worth it; the extra is dropped
+# rather than silently mistranslated.
+TEXT_DESK_MAX_CHARS = 6000
+
+# Whole passages, so both bounds are far above the conversational ones. The
+# first bounds the gap between reads, the second the whole reply.
+TEXT_DESK_TIMEOUT_S = 120.0
+
+TEXT_DESK_DEADLINE_S = 120.0
 
 # Speech recognition. A transcript scoring below this is discarded rather than
 # acted on: a quiet loopback produced "You" at 43%, and it was recorded as

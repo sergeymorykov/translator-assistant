@@ -15,12 +15,11 @@ from config import settings
 from config.prompts import INTERVIEWER_PROMPT
 from core.models.health import ServiceKind
 from services.claude_client import build_client
+from services.claude_reply import is_persona, text_of
 from services.errors import ProviderError, ProviderUnavailableError
 from services.practice.interviewer import Exchange
 
 logger = logging.getLogger(__name__)
-
-_HIJACK_MARKERS = ("i'm kiro", "i am kiro", "i cannot help with", "i can't discuss")
 
 
 class ClaudeInterviewer:
@@ -75,7 +74,7 @@ class ClaudeInterviewer:
             ) from error
         except Exception as error:
             raise ProviderError(ServiceKind.TRANSLATION, f"question failed: {error}") from error
-        return _clean(_text_of(reply))
+        return _clean(text_of(reply))
 
     async def aclose(self) -> None:
         """Release the HTTP client."""
@@ -115,16 +114,10 @@ def _prompt(brief: str, asked: tuple[Exchange, ...]) -> str:
     return "\n\n".join(parts)
 
 
-def _text_of(reply: Any) -> str:
-    """The text of a reply, whatever shape the SDK returned it in."""
-    blocks = getattr(reply, "content", None) or []
-    return "".join(str(getattr(block, "text", "")) for block in blocks)
-
-
 def _clean(reply: str) -> str:
     """One question, without the quotation marks a model likes to add."""
     question = reply.strip().strip('"').strip()
-    if any(marker in question.lower() for marker in _HIJACK_MARKERS):
+    if is_persona(question):
         logger.warning("Interviewer replaced by an assistant persona: %s", question[:80])
         raise ProviderError(ServiceKind.TRANSLATION, "the endpoint answered as an assistant")
     return question
