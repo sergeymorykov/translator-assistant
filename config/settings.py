@@ -29,6 +29,18 @@ AUDIO_SAMPLE_RATE = 16000
 
 AUDIO_CHANNELS = 1
 
+# Whether the application's windows are kept out of screen capture.
+#
+# On by default. The user shares their screen to show a slide or an editor, and
+# what the other participant then also sees is a panel of subtitles of their own
+# speech being translated back at them - a distraction the user cannot move out
+# of the way, because they are reading it. Windows leaves the windows on the
+# physical display and removes them from the capture (WDA_EXCLUDEFROMCAPTURE),
+# so nothing is lost on this side.
+#
+# A switch, not a rule: showing the panel on purpose has to stay possible.
+HIDE_FROM_SCREEN_CAPTURE = True
+
 # Prompter
 PROMPTER_ENABLED_BY_DEFAULT = True
 

@@ -35,6 +35,14 @@ class TextToolWindows(QObject):
         """The window of one tool."""
         return self._windows[tool]
 
+    def windows(self) -> tuple[TextToolDialog, ...]:
+        """Both windows, for whatever has to treat them as windows.
+
+        The screen-capture shield is one such thing: a shield over the main
+        window alone would leave a whole pasted text on the shared screen.
+        """
+        return tuple(self._windows.values())
+
     def buttons(self) -> list[QPushButton]:
         """One button per tool, each opening its own window.
 

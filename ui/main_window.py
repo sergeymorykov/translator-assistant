@@ -50,6 +50,7 @@ from ui.panels.practice_panel import PracticePanel
 from ui.panels.remote_panel import RemotePanel
 from ui.panels.status_panel import StatusPanel
 from ui.theme import STYLESHEET
+from ui.widgets.capture_shield import CaptureShield
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +84,7 @@ class MainWindow(QMainWindow):
         self._start = QPushButton("Начать встречу")
         self._stop = QPushButton("Завершить")
         self._text_tools = TextToolWindows(self)
+        self._capture_shield = CaptureShield([self, *self._text_tools.windows()])
 
         self.setCentralWidget(self._build_layout())
         self.statusBar().addPermanentWidget(self._status, 1)
@@ -135,6 +137,7 @@ class MainWindow(QMainWindow):
         for button in self._text_tools.buttons():
             controls.addWidget(button)
         controls.addStretch(1)
+        controls.addWidget(self._capture_shield)
         return controls
 
     def _build_conversation_column(self) -> QWidget:

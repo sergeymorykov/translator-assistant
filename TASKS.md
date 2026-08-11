@@ -229,6 +229,24 @@
 - [ ] Speak the analysis with the prompter, so it can be rehearsed rather than
       only read
 
+## Phase 12 — Not on the shared screen
+
+- [x] Every window of the application is kept out of screen capture, on by
+      default. Sharing a screen otherwise shows the other participant subtitles
+      of their own speech, the answer being suggested and the log of the
+      conversation — beside the slide the user meant to show
+- [x] Windows' own `SetWindowDisplayAffinity` with `WDA_EXCLUDEFROMCAPTURE`.
+      Verified here: affinity reads back as `0x11` and survives a window being
+      closed and reopened, which the two text windows do constantly
+- [x] `WDA_MONITOR` rejected as a fallback: it paints the window black in the
+      capture, and a black rectangle following the user around a shared screen
+      is more distracting than the window it replaces
+- [x] Where Windows cannot do it the switch is disabled and says why, rather
+      than silently doing nothing and being believed
+- [ ] Menus, combo box drop-downs and tooltips are separate windows and are not
+      marked, so one can show up in a share while it is open
+- [ ] The switch is not remembered between sessions
+
 ## Phase 6 — Conversation Manager
 
 - [x] The conversation is recorded as data, not as items in a list widget
