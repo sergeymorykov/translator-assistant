@@ -241,6 +241,16 @@
 - [x] `WDA_MONITOR` rejected as a fallback: it paints the window black in the
       capture, and a black rectangle following the user around a shared screen
       is more distracting than the window it replaces
+- [x] The taskbar button goes with them, under the same switch. Capture
+      affinity says nothing about it: the taskbar is a window of its own and is
+      captured as part of the desktop with the button on it
+- [x] `ITaskbarList::DeleteTab` rather than the `WS_EX_TOOLWINDOW` style, which
+      would also rebuild the frame without the minimize and maximize buttons and
+      drop the window out of Alt+Tab — three changes where one was wanted.
+      Alt+Tab still reaches the assistant, which is how the user gets back to it
+- [x] Applied again a beat after a window appears: the shell creates the button
+      as the window becomes visible, which can be after Qt says it is shown, and
+      deleting a button that does not exist yet does nothing
 - [x] Where Windows cannot do it the switch is disabled and says why, rather
       than silently doing nothing and being believed
 - [ ] Menus, combo box drop-downs and tooltips are separate windows and are not

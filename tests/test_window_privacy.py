@@ -17,7 +17,12 @@ from config import settings
 from core.event_bus import EventBus
 from core.models.text_desk import TextTool
 from ui.widgets.capture_shield import CaptureShield
-from ui.window_privacy import is_available, set_hidden_from_capture
+from ui.window_privacy import (
+    is_available,
+    set_hidden_from_capture,
+    set_hidden_from_sharing,
+    set_hidden_from_taskbar,
+)
 
 pytestmark = pytest.mark.usefixtures("qt_app")
 
@@ -146,3 +151,31 @@ def test_a_window_without_a_handle_is_reported_as_not_hidden(caplog: Any) -> Non
     hidden = set_hidden_from_capture(stray, True)
 
     assert isinstance(hidden, bool)
+
+
+# -- the taskbar button ----------------------------------------------------
+
+
+def test_a_child_window_has_no_taskbar_button_to_remove() -> None:
+    """Only a parentless window has one, and the text windows have a parent."""
+    parent = QWidget()
+    child = QWidget(parent)
+
+    assert set_hidden_from_taskbar(child, True)
+
+
+def test_a_button_is_never_invented_for_a_child_window() -> None:
+    """Switching the shield off must not hand the taskbar a window it never had."""
+    parent = QWidget()
+    child = QWidget(parent)
+
+    assert set_hidden_from_taskbar(child, False)
+
+
+def test_the_switch_covers_the_taskbar_as_well_as_the_capture() -> None:
+    """Half the promise kept is not kept: the button alone gives it away."""
+    import inspect
+
+    default = inspect.signature(CaptureShield.__init__).parameters["apply"].default
+
+    assert default is set_hidden_from_sharing

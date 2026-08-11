@@ -441,10 +441,10 @@ voice, without moving anything.
 
 ## Not on the shared screen
 
-"Скрыть от демонстрации экрана", on by default, keeps every window of the
-application out of screen capture. They stay on the physical display, exactly as
-before; what disappears is their place in a Telemost screen share, a screenshot
-and a recording.
+"Скрыть от демонстрации экрана", on by default, keeps the application out of a
+shared screen. The windows stay on the physical display, exactly as before; what
+disappears is their place in a Telemost screen share, a screenshot and a
+recording, and the button on the taskbar.
 
 The reason is what the other participant would otherwise be shown. The user
 shares their screen for a slide or an editor, and next to it is a panel of
@@ -452,21 +452,32 @@ subtitles of the other participant's own speech, a suggested answer being
 written, and a log of the conversation they are having. It is a distraction the
 user cannot move out of the way, because they are reading it.
 
-It is Windows' own `SetWindowDisplayAffinity` with `WDA_EXCLUDEFROMCAPTURE`, the
-mechanism a password manager uses to keep a vault off a shared screen. Verified
-here: a window reports affinity `0x11` after the call and keeps it across being
-closed and opened again — which the two text windows do constantly.
+Two things give the application away, and they need two unrelated mechanisms.
 
-`WDA_MONITOR`, the older flag, is deliberately not used as a fallback. It hides
-the contents by painting the window black in the capture, and a black rectangle
-following the user around a shared screen is more distracting than the window it
-replaces.
+The windows are hidden with Windows' own `SetWindowDisplayAffinity` and
+`WDA_EXCLUDEFROMCAPTURE`, the mechanism a password manager uses to keep a vault
+off a shared screen. Verified here: a window reports affinity `0x11` after the
+call and keeps it across being closed and opened again — which the two text
+windows do constantly.
 
-What it does not cover: the flag needs Windows 10 version 2004 or newer, and
-where it is missing the switch is disabled and says so rather than pretending.
-Menus, combo box drop-downs and tooltips are separate windows of their own and
-are not marked, so one can appear in a share for as long as it is open. And
-nothing here hides anything from a camera pointed at the screen.
+The taskbar button is a separate matter, because the taskbar is a window of its
+own and is captured as part of the desktop with the button on it. It is removed
+with `ITaskbarList::DeleteTab`, which changes nothing else about the window —
+where the `WS_EX_TOOLWINDOW` style, the usual shortcut, would also rebuild the
+frame without the minimize and maximize buttons and drop the window out of
+Alt+Tab. Alt+Tab therefore still reaches the assistant while its button is gone,
+which is how the user gets back to it.
+
+`WDA_MONITOR`, the older capture flag, is deliberately not used as a fallback.
+It hides the contents by painting the window black in the capture, and a black
+rectangle following the user around a shared screen is more distracting than the
+window it replaces.
+
+What it does not cover: the capture flag needs Windows 10 version 2004 or newer,
+and where it is missing the switch is disabled and says so rather than
+pretending. Menus, combo box drop-downs and tooltips are separate windows of
+their own and are not marked, so one can appear in a share for as long as it is
+open. And nothing here hides anything from a camera pointed at the screen.
 
 The switch is a switch, not a rule: showing the panel on purpose stays one click
 away.

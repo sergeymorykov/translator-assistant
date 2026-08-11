@@ -17,17 +17,18 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
-from PySide6.QtCore import QEvent, QObject
+from PySide6.QtCore import QEvent, QObject, QTimer
 from PySide6.QtWidgets import QCheckBox, QWidget
 
 from config import settings
-from ui.window_privacy import is_available, set_hidden_from_capture
+from ui.window_privacy import is_available, set_hidden_from_sharing
 
 _LABEL = "Скрыть от демонстрации экрана"
 
 _TOOLTIP = (
     "Окна остаются на вашем экране, но не попадают в демонстрацию экрана, "
-    "в скриншоты и в запись. Собеседник их не увидит."
+    "в скриншоты и в запись, а кнопка приложения убирается с панели задач. "
+    "Переключиться на окно можно через Alt+Tab."
 )
 
 _UNSUPPORTED = "Нужна Windows 10 версии 2004 или новее — на этой системе недоступно."
@@ -42,7 +43,7 @@ class CaptureShield(QCheckBox):
         self,
         windows: Sequence[QWidget],
         *,
-        apply: Applier = set_hidden_from_capture,
+        apply: Applier = set_hidden_from_sharing,
         available: Callable[[], bool] = is_available,
         parent: QWidget | None = None,
     ) -> None:
@@ -70,9 +71,22 @@ class CaptureShield(QCheckBox):
         shown = event.type() is QEvent.Type.Show and self.isChecked()
         if shown and isinstance(watched, QWidget):
             self._apply(watched, True)
+            QTimer.singleShot(0, self._reapply)
         return super().eventFilter(watched, event)
 
     def _on_toggled(self, hidden: bool) -> None:
         """Apply the decision to every window at once, shown or not."""
         for window in self._windows:
             self._apply(window, hidden)
+
+    def _reapply(self) -> None:
+        """Once more, after the window has finished appearing.
+
+        The taskbar creates a button as the window becomes visible, which can
+        happen after Qt has delivered the show event; removing a button that
+        does not exist yet does nothing and it appears anyway. Applied to every
+        window rather than the one that was shown, because those outlive the
+        deferred call and a window that is closing might not.
+        """
+        if self.isChecked():
+            self._on_toggled(True)
