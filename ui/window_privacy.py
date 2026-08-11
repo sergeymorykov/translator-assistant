@@ -37,6 +37,8 @@ from typing import Any
 
 from PySide6.QtWidgets import QWidget
 
+from ui.win32 import user32
+
 logger = logging.getLogger(__name__)
 
 _WDA_NONE = 0x00000000
@@ -80,16 +82,14 @@ class _TaskbarList:
 
 
 @lru_cache(maxsize=1)
-def _user32() -> Any | None:
-    """The Windows library that owns the call, or None where there is none."""
-    if sys.platform != "win32":
-        logger.info("Hiding windows from screen capture needs Windows")
+def _capture_api() -> Any | None:
+    """user32 with the capture call declared, or None where there is none."""
+    library = user32()
+    if library is None:
         return None
     try:
-        import ctypes
         from ctypes import wintypes
 
-        library = ctypes.WinDLL("user32", use_last_error=True)
         library.SetWindowDisplayAffinity.argtypes = (wintypes.HWND, wintypes.DWORD)
         library.SetWindowDisplayAffinity.restype = wintypes.BOOL
     except Exception:
@@ -179,7 +179,7 @@ def _guid_type() -> Any:
 
 def is_available() -> bool:
     """Whether a window can be hidden from capture at all on this machine."""
-    return _user32() is not None
+    return _capture_api() is not None
 
 
 def set_hidden_from_capture(window: QWidget, hidden: bool) -> bool:
@@ -189,7 +189,7 @@ def set_hidden_from_capture(window: QWidget, hidden: bool) -> bool:
     than ignoring: the user would otherwise believe a window is hidden while
     the meeting is watching it.
     """
-    library = _user32()
+    library = _capture_api()
     if library is None:
         return False
     import ctypes

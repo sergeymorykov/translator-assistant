@@ -42,6 +42,7 @@ from core.models.audio import AudioDeviceInfo
 from core.models.enums import AudioDeviceRole, PlaybackStopReason
 from ui.dialogs.text_tool_windows import TextToolWindows
 from ui.event_bridge import EventBridge
+from ui.global_hotkey import WindowHotkey
 from ui.panels.answer_panel import AnswerPanel
 from ui.panels.brief_panel import BriefPanel
 from ui.panels.conversation_panel import ConversationPanel
@@ -56,6 +57,9 @@ logger = logging.getLogger(__name__)
 
 _MIN_FLANK = 340
 """Narrowest either side column is set to, so the answer is not the whole window."""
+
+_HOTKEY_NOTICE_MS = 15000
+"""Long enough to read once. With no taskbar button, it is how to get back."""
 
 
 class MainWindow(QMainWindow):
@@ -85,9 +89,11 @@ class MainWindow(QMainWindow):
         self._stop = QPushButton("Завершить")
         self._text_tools = TextToolWindows(self)
         self._capture_shield = CaptureShield([self, *self._text_tools.windows()])
+        self._hotkey = WindowHotkey(self)
 
         self.setCentralWidget(self._build_layout())
         self.statusBar().addPermanentWidget(self._status, 1)
+        self.statusBar().showMessage(self._hotkey.status(), _HOTKEY_NOTICE_MS)
         self._connect_controls()
         self._connect_bridge()
         self._set_running(False)
@@ -285,5 +291,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
         """Let the entry point shut the services down before the loop ends."""
+        # Given back explicitly: a combination left registered is one no other
+        # program can have until this process is gone.
+        self._hotkey.remove()
         self.closed.emit()
         event.accept()

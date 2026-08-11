@@ -468,6 +468,29 @@ frame without the minimize and maximize buttons and drop the window out of
 Alt+Tab. Alt+Tab therefore still reaches the assistant while its button is gone,
 which is how the user gets back to it.
 
+### Getting the window back
+
+`Ctrl+Alt+A` (`SHOW_WINDOW_HOTKEY`) brings the window to the front from
+wherever the user is, and sends it away again when it is already there. One key
+for both directions is one thing to remember while somebody is talking.
+
+Alt+Tab still works — the taskbar call changes no window style, so the assistant
+stays in the switcher, minimized or not, and that was measured rather than
+assumed. The hotkey exists because the task switcher is itself part of a shared
+screen: holding Alt+Tab puts a panel with the application's name in front of the
+other participant, and a registered hotkey puts nothing on the screen at all.
+
+Windows hands the press straight to this process, so no other program sees it
+while the assistant runs — which is also why the combination is given back when
+the window closes, and why one that is already taken is reported in the status
+bar at start-up instead of failing silently.
+
+One implementation note, because it cost a debugging session and is invisible in
+the code: the filter that watches for the press must not be the same object as
+the `QObject` that owns it. Measured here — a class inheriting both `QObject` and
+`QAbstractNativeEventFilter` was never called by PySide6, receiving no messages
+at all, where a plain filter received every message the application got.
+
 `WDA_MONITOR`, the older capture flag, is deliberately not used as a fallback.
 It hides the contents by painting the window black in the capture, and a black
 rectangle following the user around a shared screen is more distracting than the

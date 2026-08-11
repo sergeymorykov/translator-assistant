@@ -41,6 +41,19 @@ AUDIO_CHANNELS = 1
 # A switch, not a rule: showing the panel on purpose has to stay possible.
 HIDE_FROM_SCREEN_CAPTURE = True
 
+# The key that brings the window back, and sends it away again.
+#
+# Needed because the taskbar button goes with the window: Alt+Tab still reaches
+# a minimized assistant, but the task switcher is itself part of a shared screen
+# and shows the application's name for as long as it is held. A registered
+# hotkey puts nothing on the screen at all.
+#
+# One modifier at least, then a letter, a digit or F1-F24. It is taken from
+# every other program while the assistant runs, so it should be a combination
+# nothing else wants; if something already holds it, the interface says so at
+# start-up rather than failing silently.
+SHOW_WINDOW_HOTKEY = "Ctrl+Alt+A"
+
 # Prompter
 PROMPTER_ENABLED_BY_DEFAULT = True
 

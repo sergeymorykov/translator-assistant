@@ -253,6 +253,17 @@
       deleting a button that does not exist yet does nothing
 - [x] Where Windows cannot do it the switch is disabled and says why, rather
       than silently doing nothing and being believed
+- [x] `Ctrl+Alt+A` brings the window back from anywhere and sends it away
+      again. Alt+Tab still reaches it — measured, no window style changed — but
+      the task switcher is itself part of a shared screen and shows the
+      application's name for as long as it is held
+- [x] The combination is given back when the window closes, and one that is
+      already taken is reported in the status bar at start-up
+- [x] The native event filter is a separate object from the `QObject` that owns
+      it. PySide6 never calls the virtual on a class inheriting both: measured,
+      it received no messages at all where a plain filter received every one
+- [ ] The combination is fixed in settings; there is no way to change it from
+      the interface, and no sign of which key it is except at start-up
 - [ ] Menus, combo box drop-downs and tooltips are separate windows and are not
       marked, so one can show up in a share while it is open
 - [ ] The switch is not remembered between sessions
