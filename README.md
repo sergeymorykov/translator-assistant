@@ -386,27 +386,30 @@ into one answer.
 
 ## Working with a text
 
-"Работа с текстом" opens a second window over the meeting. It is not about the
-conversation: it is for a text that turns up during one — an abstract, a
-paragraph of a paper, a message — and has to be understood before it can be
-talked about. The window is not modal, so the meeting behind it carries on being
-translated, and what was pasted stays there when it is closed.
+Two buttons next to "Завершить", one window each. Neither is about the
+conversation: they are for a text that turns up during one — an abstract, a
+paragraph of a paper, a message — which has to be understood before it can be
+talked about. A window each rather than two columns in one, because the two jobs
+are wanted at different moments and rarely together. Neither window is modal, so
+the meeting behind them carries on being translated, and what was pasted stays
+in a window when it is closed.
 
-Two columns, because a text raises two separate questions.
-
-**Перевод** translates the whole of it in the academic style, without
+**Перевод текста** translates the whole of it in the academic style, without
 summarizing or omitting anything. Nothing is chosen: the direction is read from
 the text, Russian into English and English into Russian, and the window says
 which way it went. It counts words rather than letters — a Russian paragraph
 about Computer Science has more Latin letters in it than Cyrillic ones, and is
 still Russian.
 
-**Разбор текста** answers what the text deals with and what its author says
-about it, in English at B1. That level is the point of the column rather than a
-limitation of it: the answer is read out loud to somebody who has not seen the
-text, so it has to be sayable without stumbling and understood the first time.
-The terminology of the text is kept — it is what the conversation will be
-about — and everything around it is plain.
+**Разбор текста** says what questions the text deals with and what its author
+argues, in English at B1. Two things about the shape of that answer follow from
+what is done with it — it is read out loud to somebody who has not seen the
+text. It is connected prose rather than a list, because a list read out loud
+sounds like a list being read out loud, and it is 120 to 180 words, which is
+under a minute of speaking. B1 is the point rather than a limitation: the
+sentence has to be sayable without stumbling and understood the first time. The
+terminology of the text is kept — it is what the conversation will be about —
+and everything around it is plain.
 
 Both go to the same endpoint as everything else, with a budget of their own: a
 pasted passage is orders of magnitude longer than an utterance, so
@@ -416,6 +419,25 @@ one column waiting never stops the other, or the conversation.
 
 Without a configured key the window still opens and says it cannot work.
 A translation of a paper is not something to offer a placeholder for.
+
+## Where things are on screen
+
+Three columns. The answer holds the middle one over the full height of the
+window, because it is the only thing on screen that is read while somebody is
+waiting, and it is read out loud rather than glanced at. Both flanks are set to
+the same width and keep it — every pixel a wider window brings goes to the
+middle — so the phrase to be said sits in the centre of the screen and the eyes
+do not travel to a corner for every reply. Inside the panel the answer is
+centred both ways for the same reason.
+
+What was said and the log are on the left, the notes, the rehearsal and the
+devices on the right.
+
+A running line, as a news reader has, was considered instead and rejected. A
+suggested answer is two sentences and under forty words by design, so it fits on
+screen with nothing to scroll, and a moving line would fight the karaoke
+highlight — which already leads the eye through the phrase, in the tempo of the
+voice, without moving anything.
 
 ## The conversation
 

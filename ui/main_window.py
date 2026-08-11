@@ -40,7 +40,7 @@ from core.events.ui import (
 )
 from core.models.audio import AudioDeviceInfo
 from core.models.enums import AudioDeviceRole, PlaybackStopReason
-from ui.dialogs.text_desk_dialog import TextDeskDialog
+from ui.dialogs.text_tool_windows import TextToolWindows
 from ui.event_bridge import EventBridge
 from ui.panels.answer_panel import AnswerPanel
 from ui.panels.brief_panel import BriefPanel
@@ -52,6 +52,9 @@ from ui.panels.status_panel import StatusPanel
 from ui.theme import STYLESHEET
 
 logger = logging.getLogger(__name__)
+
+_MIN_FLANK = 340
+"""Narrowest either side column is set to, so the answer is not the whole window."""
 
 
 class MainWindow(QMainWindow):
@@ -65,7 +68,9 @@ class MainWindow(QMainWindow):
         self._bus = bus
         self._bridge = bridge
         self.setWindowTitle(f"{settings.PROJECT_NAME} {settings.VERSION}")
-        self.resize(1100, 720)
+        # Wider than it was: the answer holds a column of its own between the
+        # conversation and the settings, and all three have to fit beside it.
+        self.resize(1360, 760)
         self.setStyleSheet(STYLESHEET)
 
         self._remote = RemotePanel()
@@ -77,14 +82,7 @@ class MainWindow(QMainWindow):
         self._status = StatusPanel()
         self._start = QPushButton("Начать встречу")
         self._stop = QPushButton("Завершить")
-        self._text_desk_button = QPushButton("Работа с текстом")
-        self._text_desk_button.setToolTip(
-            "Перевести вставленный текст и понять, о чём он. Отдельное окно поверх этого."
-        )
-        # Built with the window rather than on the first click: it is wired to
-        # the bridge once, and an answer that arrives while it is closed is then
-        # already in it when it is opened again.
-        self._text_desk = TextDeskDialog(self)
+        self._text_tools = TextToolWindows(self)
 
         self.setCentralWidget(self._build_layout())
         self.statusBar().addPermanentWidget(self._status, 1)
@@ -95,41 +93,59 @@ class MainWindow(QMainWindow):
     # -- layout ------------------------------------------------------------
 
     def _build_layout(self) -> QWidget:
-        # What they said and what to say back. One panel for the answer, not
-        # two: the suggested reply and the phrase the prompter speaks are the
-        # same English sentence, and two copies read as two different answers.
-        conversation_area = QSplitter(Qt.Orientation.Horizontal)
-        conversation_area.addWidget(self._remote)
-        conversation_area.addWidget(self._answer)
-        conversation_area.setSizes([520, 620])
+        """Three columns, with the answer in the middle one.
 
-        lower = QSplitter(Qt.Orientation.Horizontal)
-        lower.addWidget(self._conversation)
-        lower.addWidget(self._build_side_column())
-        lower.setSizes([700, 400])
-
-        # The answer is what the user reads out loud while the other person
-        # waits, so it gets the room. The log is looked at afterwards.
-        vertical = QSplitter(Qt.Orientation.Vertical)
-        vertical.addWidget(conversation_area)
-        vertical.addWidget(lower)
-        vertical.setStretchFactor(0, 3)
-        vertical.setStretchFactor(1, 1)
-        vertical.setSizes([540, 220])
+        The answer is the only thing on screen that is read while somebody is
+        waiting, and it is read out loud rather than glanced at. It therefore
+        gets the middle column over the full height of the window, so the eyes
+        rest at the centre of the screen instead of travelling to a corner for
+        every reply. Everything else is arranged around it: what was said and
+        the log on the left, the notes and the settings on the right.
+        """
+        left = self._build_conversation_column()
+        right = self._build_side_column()
+        columns = QSplitter(Qt.Orientation.Horizontal)
+        columns.addWidget(left)
+        columns.addWidget(self._answer)
+        columns.addWidget(right)
+        # Equal flanks, and every pixel a wider window brings goes to the
+        # middle: that is what keeps the answer in the centre of the screen
+        # rather than merely between the other two. The width is taken from
+        # whichever flank needs more, so neither is squeezed to achieve it.
+        # The same floor on both, or a window narrow enough to squeeze them
+        # squeezes only the one that can give, and the centre moves.
+        flank = max(left.minimumSizeHint().width(), right.minimumSizeHint().width(), _MIN_FLANK)
+        left.setMinimumWidth(flank)
+        right.setMinimumWidth(flank)
+        columns.setSizes([flank, 2 * flank, flank])
+        columns.setStretchFactor(0, 0)
+        columns.setStretchFactor(1, 1)
+        columns.setStretchFactor(2, 0)
 
         root = QWidget()
         layout = QVBoxLayout(root)
         layout.addLayout(self._build_session_controls())
-        layout.addWidget(vertical, stretch=1)
+        layout.addWidget(columns, stretch=1)
         return root
 
     def _build_session_controls(self) -> QHBoxLayout:
         controls = QHBoxLayout()
         controls.addWidget(self._start)
         controls.addWidget(self._stop)
-        controls.addWidget(self._text_desk_button)
+        for button in self._text_tools.buttons():
+            controls.addWidget(button)
         controls.addStretch(1)
         return controls
+
+    def _build_conversation_column(self) -> QWidget:
+        """What the other person said, and the record of the meeting under it."""
+        column = QSplitter(Qt.Orientation.Vertical)
+        column.addWidget(self._remote)
+        column.addWidget(self._conversation)
+        column.setStretchFactor(0, 2)
+        column.setStretchFactor(1, 1)
+        column.setSizes([430, 290])
+        return column
 
     def _build_side_column(self) -> QWidget:
         column = QWidget()
@@ -158,9 +174,8 @@ class MainWindow(QMainWindow):
         self._answer.answers_toggled.connect(self._request_answers)
         self._practice.start_requested.connect(self._request_practice_start)
         self._practice.stop_requested.connect(self._request_practice_stop)
-        self._text_desk_button.clicked.connect(self._text_desk.bring_to_front)
-        self._text_desk.translation_requested.connect(self._request_text_translation)
-        self._text_desk.analysis_requested.connect(self._request_text_analysis)
+        self._text_tools.translation_requested.connect(self._request_text_translation)
+        self._text_tools.analysis_requested.connect(self._request_text_analysis)
 
     def _connect_bridge(self) -> None:
         """Bus events become what is on screen."""
@@ -182,9 +197,9 @@ class MainWindow(QMainWindow):
         bridge.practice_running.connect(self._practice.show_running)
         bridge.practice_question.connect(self._practice.show_question)
         bridge.practice_answer.connect(self._practice.show_answer)
-        bridge.text_desk.translated.connect(self._text_desk.show_translation)
-        bridge.text_desk.analyzed.connect(self._text_desk.show_analysis)
-        bridge.text_desk.failed.connect(self._text_desk.show_failure)
+        bridge.text_desk.translated.connect(self._text_tools.show_translation)
+        bridge.text_desk.analyzed.connect(self._text_tools.show_analysis)
+        bridge.text_desk.failed.connect(self._text_tools.show_failure)
         bridge.turn_recorded.connect(self._conversation.add_turn)
         bridge.turn_updated.connect(self._conversation.update_turn)
         bridge.conversation_cleared.connect(self._on_conversation_cleared)

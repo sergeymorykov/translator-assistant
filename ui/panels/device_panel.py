@@ -10,7 +10,14 @@ from collections.abc import Iterable
 from functools import partial
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QCheckBox, QComboBox, QFormLayout, QGroupBox, QWidget
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFormLayout,
+    QGroupBox,
+    QSizePolicy,
+    QWidget,
+)
 
 from config import settings
 from core.models.audio import AudioDeviceInfo
@@ -41,9 +48,7 @@ class DevicePanel(QGroupBox):
         layout.setVerticalSpacing(2)
         layout.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         for role in AudioDeviceRole:
-            box = QComboBox()
-            box.setEnabled(False)
-            box.addItem(_EMPTY, None)
+            box = self._build_box()
             box.activated.connect(partial(self._on_activated, role))
             self._boxes[role] = box
             layout.addRow(_ROLE_LABEL[role], box)
@@ -56,6 +61,25 @@ class DevicePanel(QGroupBox):
         )
         self._listening.toggled.connect(self.microphone_toggled)
         layout.addRow("", self._listening)
+
+    @staticmethod
+    def _build_box() -> QComboBox:
+        """A combo box that does not decide how wide the window is.
+
+        Windows device names run to forty characters, and a combo sized to its
+        contents made this panel wider than the answer beside it - which is
+        backwards: the device is picked once at the start of a meeting, the
+        answer is read all the way through it. The name is elided and the whole
+        of it stays available as a tooltip.
+        """
+        box = QComboBox()
+        box.setEnabled(False)
+        box.addItem(_EMPTY, None)
+        box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        box.setMinimumContentsLength(10)
+        box.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        box.currentTextChanged.connect(box.setToolTip)
+        return box
 
     def show_devices(self, devices: Iterable[AudioDeviceInfo]) -> None:
         """Fill each role with the devices that can serve it."""

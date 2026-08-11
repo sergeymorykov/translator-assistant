@@ -142,13 +142,29 @@ async def test_the_analysis_asks_for_readable_english() -> None:
     """It is read out loud to somebody who has not seen the text."""
     from config.prompts import TEXT_ANALYSIS_PROMPT
 
-    provider, client = desk("What the text is about:\n- speed")
+    provider, client = desk("The text is about faster reconstruction.")
     answer = await provider.analyze(RUSSIAN)
 
-    assert answer.startswith("What the text is about:")
+    assert answer == "The text is about faster reconstruction."
     system = str(client.messages.calls[0]["system"])
     assert system == TEXT_ANALYSIS_PROMPT
     assert "B1" in system
+
+
+def test_the_analysis_is_asked_for_as_prose_rather_than_a_list() -> None:
+    """It is spoken in one go, and a list read out loud sounds like a list."""
+    from config.prompts import TEXT_ANALYSIS_PROMPT
+
+    assert "No list" in TEXT_ANALYSIS_PROMPT
+    assert "connected prose" in TEXT_ANALYSIS_PROMPT
+
+
+def test_the_mock_answers_in_prose_too(qt_app: object) -> None:
+    """The window has to be able to show what the real desk produces."""
+    analysis = asyncio.run(MockTextDesk().analyze(ENGLISH))
+
+    assert "\n" not in analysis
+    assert not analysis.lstrip().startswith("-")
 
 
 async def test_a_whole_text_is_allowed_to_be_long() -> None:
@@ -231,9 +247,7 @@ async def test_a_pasted_text_comes_back_analyzed(bus: EventBus) -> None:
     bus.publish(TextAnalysisRequested(text=ENGLISH))
     await until(listener, bus, TextAnalyzed, 1)
 
-    assert "What the author says" in cast(
-        list[TextAnalyzed], listener.of(TextAnalyzed)
-    )[0].analysis
+    assert "The author says" in cast(list[TextAnalyzed], listener.of(TextAnalyzed))[0].analysis
     instance.stop()
 
 
@@ -398,26 +412,84 @@ def test_a_failure_keeps_the_previous_answer(qt_app: object) -> None:
     assert "не удалось" in column._state.text()
 
 
-def test_the_dialog_puts_a_failure_in_the_column_that_waited(qt_app: object) -> None:
-    from ui.dialogs.text_desk_dialog import TextDeskDialog
+def test_each_tool_gets_a_window_of_its_own(qt_app: object) -> None:
+    """Two jobs wanted at different moments, so two windows and two buttons."""
+    from ui.dialogs.text_tool_dialog import TextToolDialog
 
-    dialog = TextDeskDialog()
+    translation = TextToolDialog(TextTool.TRANSLATION)
+    analysis = TextToolDialog(TextTool.ANALYSIS)
 
-    dialog.show_failure(TextTool.ANALYSIS, "the endpoint is not configured")
-
-    assert "не удалось" in dialog._analysis._state.text()
-    assert "не удалось" not in dialog._translation._state.text()
+    assert translation.tool is TextTool.TRANSLATION
+    assert translation.windowTitle() != analysis.windowTitle()
 
 
-def test_the_dialog_states_the_direction_it_translated_in(qt_app: object) -> None:
-    from ui.dialogs.text_desk_dialog import TextDeskDialog
+def test_a_window_shows_what_came_back_for_its_own_tool(qt_app: object) -> None:
+    from ui.dialogs.text_tool_dialog import TextToolDialog, describe_direction
 
-    dialog = TextDeskDialog()
+    dialog = TextToolDialog(TextTool.TRANSLATION)
 
-    dialog.show_translation(ENGLISH, Language.RU, Language.EN)
+    dialog.show_result(ENGLISH, note=describe_direction(Language.RU, Language.EN))
 
-    assert dialog._translation.result_text == ENGLISH
-    assert "русский → английский" in dialog._translation._state.text()
+    assert dialog._column.result_text == ENGLISH
+    assert "русский → английский" in dialog._column._state.text()
+
+
+def test_a_window_says_why_it_has_no_answer(qt_app: object) -> None:
+    from ui.dialogs.text_tool_dialog import TextToolDialog
+
+    dialog = TextToolDialog(TextTool.ANALYSIS)
+
+    dialog.show_failure("the endpoint is not configured")
+
+    assert "не удалось" in dialog._column._state.text()
+
+
+def test_the_two_buttons_open_the_two_windows(qt_app: object, bus: EventBus) -> None:
+    """One click, one window, and it is the one the button is named after."""
+    from ui.event_bridge import EventBridge
+    from ui.main_window import MainWindow
+
+    window = MainWindow(bus, EventBridge(bus))
+    buttons = window._text_tools.buttons()
+
+    assert len(buttons) == len(TextTool)
+    for button in buttons:
+        button.click()
+    assert all(window._text_tools.window(tool).isVisible() for tool in TextTool)
+    for tool in TextTool:
+        window._text_tools.window(tool).close()
+    window.close()
+
+
+def test_a_failure_reaches_the_window_that_waited(qt_app: object, bus: EventBus) -> None:
+    from ui.event_bridge import EventBridge
+    from ui.main_window import MainWindow
+
+    window = MainWindow(bus, EventBridge(bus))
+    tools = window._text_tools
+
+    tools.show_failure(TextTool.ANALYSIS, "offline")
+
+    assert "не удалось" in tools.window(TextTool.ANALYSIS)._column._state.text()
+    assert "не удалось" not in tools.window(TextTool.TRANSLATION)._column._state.text()
+    window.close()
+
+
+def test_the_answer_sits_in_the_middle_of_the_window(qt_app: object, bus: EventBus) -> None:
+    """It is read out loud while somebody waits; the eyes should not travel."""
+    from PySide6.QtWidgets import QApplication
+
+    from ui.event_bridge import EventBridge
+    from ui.main_window import MainWindow
+
+    window = MainWindow(bus, EventBridge(bus))
+    window.resize(1400, 800)
+    window.show()
+    QApplication.processEvents()
+
+    panel = window._answer.geometry()
+    assert abs((panel.x() + panel.width() / 2) - window.width() / 2) < 20
+    window.close()
 
 
 async def test_the_bridge_reports_the_translation(bus: EventBus, bridge: Any) -> None:

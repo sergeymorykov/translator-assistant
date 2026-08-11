@@ -157,6 +157,14 @@
       number or the thing rather than describing the area
 - [x] The typed-input panel is gone and the device panel is packed tight; the
       room went to the answer, which now fits without scrolling
+- [x] The answer holds the middle column over the full height of the window and
+      is centred inside it, so the eyes rest at the centre of the screen instead
+      of travelling to a corner for every reply. A running line was considered
+      and rejected: the answer is short enough to need no scrolling, and a
+      moving one would fight the karaoke highlight
+- [x] A device combo box no longer decides how wide the window is. Windows
+      device names run to forty characters and made the settings column wider
+      than the answer beside it; the name is elided and kept as a tooltip
 - [ ] Check the user's pronunciation against the suggested answer — the other
       thing the microphone could be for, and the only reason to open it
 - [ ] Measure how often the suggestion is actually usable in a real meeting.
@@ -209,6 +217,12 @@
 - [x] The two columns run as separate tasks: one waiting never blocks the other,
       and neither blocks the meeting
 - [x] Without a key the window says so rather than doing nothing
+- [x] A window and a button per tool instead of one window with two columns:
+      they are wanted at different moments, and a window that does only the
+      thing that was asked for needs no reading before it can be used
+- [x] The analysis is connected prose of 120-180 words, not a list. It is read
+      out loud to somebody who has not seen the text, and a list read out loud
+      sounds like a list being read out loud
 - [ ] The pasted texts are lost when the application closes
 - [ ] Measure how long a real paper's worth of text takes, and whether
       `TEXT_DESK_MAX_CHARS` is the right place to cut

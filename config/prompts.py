@@ -65,13 +65,23 @@ TEXT_ANALYSIS_PROMPT = """
 You explain a text to a Computer Science student who has to talk about it in
 English with somebody who has not read it.
 
-Say two things and nothing else:
-
-the range of questions the text deals with;
-
-the main positions its author takes on them.
+Say two things: the range of questions the text deals with, and the main
+positions its author takes on them.
 
 Requirements:
+
+Write one piece of connected prose. No list, no bullet points, no numbering, no
+headings. The student says the whole of it out loud in one go, and a list read
+out loud sounds like a list being read out loud.
+
+Join it up the way a person speaking would: what the text is about, then what
+the author argues, then what else the author says about it. One paragraph, or
+two when the questions and the positions do not fit into one.
+
+Say "the author", never "he" or "she": the text may not say who wrote it.
+
+Keep it between 120 and 180 words - enough to say something, short enough to be
+spoken in under a minute.
 
 Use only what the text says. Never add facts, never guess at what the author
 meant, never say whether the text is any good.
@@ -85,17 +95,7 @@ follow it the first time.
 Keep the technical terms the text itself uses - the student needs those - but
 say everything around them plainly.
 
-Give three to six points in each part, each one a single sentence.
-
-Reply in exactly this shape, with nothing before or after it:
-
-What the text is about:
-- <one question the text deals with>
-- <another one>
-
-What the author says:
-- <one position the author takes>
-- <another one>
+Reply with that text and nothing else: no preamble, no title, no notes.
 """
 
 ANSWER_MARKERS = ("ENGLISH:", "RUSSIAN:")

@@ -58,12 +58,16 @@ class AnswerPanel(QGroupBox):
         # with its entities intact: "I&#x27;m" instead of "I'm".
         self._english.setTextFormat(Qt.TextFormat.RichText)
         self._english.setWordWrap(True)
-        self._english.setAlignment(Qt.AlignmentFlag.AlignTop)
+        # Centred, because this is the one thing on screen that is read while
+        # somebody waits: the panel holds the middle column, so a phrase
+        # centred inside it sits where the eyes already are.
+        self._english.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._english.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
         self._russian = QLabel("")
         self._russian.setObjectName("secondaryText")
         self._russian.setWordWrap(True)
+        self._russian.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self._playback = QLabel(_IDLE)
         self._playback.setObjectName("playbackState")
@@ -74,19 +78,27 @@ class AnswerPanel(QGroupBox):
         layout.addLayout(self._build_controls())
 
     def _build_answer(self) -> QScrollArea:
-        """Both languages inside one scrolling area.
+        """Both languages inside one scrolling area, centred in it.
 
         A suggested reply runs to two or three sentences and the panel is not
         tall enough for all of them, so the end was simply cut off - the part
         the user had not said yet. Scrolling keeps the whole answer reachable
         without shrinking the text that is meant to be read at a glance.
+
+        The stretch above and below is what centres a short answer vertically.
+        It costs nothing when the answer is long: the stretches collapse and
+        the area scrolls exactly as before.
         """
         inner = QWidget()
         layout = QVBoxLayout(inner)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(QLabel("Скажите это вслух (английский):"))
+        layout.addStretch(1)
+        # Short captions: which language each line is in is obvious from the
+        # line itself, and a caption wide enough to spell it out set the
+        # minimum width of the middle column, and with it of the window.
+        layout.addWidget(_caption("Скажите вслух:"))
         layout.addWidget(self._english)
-        layout.addWidget(QLabel("Проверьте смысл (русский):"))
+        layout.addWidget(_caption("Проверьте смысл:"))
         layout.addWidget(self._russian)
         layout.addStretch(1)
 
@@ -121,11 +133,21 @@ class AnswerPanel(QGroupBox):
         self._stop.clicked.connect(self.stop_requested)
 
     def _build_controls(self) -> QVBoxLayout:
+        """The switches under the answer, in rows narrow enough to fit.
+
+        Three rows rather than two: on one line the switches, the tempo and the
+        buttons demanded 712 pixels, which made this panel - now the middle
+        column - decide how wide the whole window has to be. Height is what
+        this column has plenty of.
+        """
         offers = QHBoxLayout()
         offers.addWidget(self._answers)
         offers.addWidget(self._voice)
-        offers.addWidget(self._speed)
         offers.addStretch(1)
+
+        tempo = QHBoxLayout()
+        tempo.addWidget(self._speed)
+        tempo.addStretch(1)
 
         playback = QHBoxLayout()
         playback.addWidget(self._playback, stretch=1)
@@ -134,6 +156,7 @@ class AnswerPanel(QGroupBox):
 
         controls = QVBoxLayout()
         controls.addLayout(offers)
+        controls.addLayout(tempo)
         controls.addLayout(playback)
         return controls
 
@@ -255,6 +278,13 @@ class AnswerPanel(QGroupBox):
             f'<span style="{SPOKEN_WORD_STYLE}">{_escaped(phrase[start:end])}</span>'
             f"{_escaped(phrase[end:])}"
         )
+
+
+def _caption(text: str) -> QLabel:
+    """A line naming what is under it, centred over the text it names."""
+    label = QLabel(text)
+    label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    return label
 
 
 def _escaped(text: str) -> str:

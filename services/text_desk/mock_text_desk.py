@@ -43,14 +43,16 @@ class MockTextDesk:
         )
 
     async def analyze(self, text: str) -> str:
-        """A fixed answer in the layout the real prompt asks for."""
+        """A fixed answer shaped the way the real prompt asks for one.
+
+        Connected prose rather than a list, because that is what the window has
+        to be able to show and what the user reads out loud.
+        """
         await self._work(text)
         words = len(text.split())
         return (
-            "What the text is about:\n"
-            f"- a text of {words} word(s)\n\n"
-            "What the author says:\n"
-            "- nothing; this is the mock text desk"
+            f"This text has {words} word(s) in it. The author says nothing at all, "
+            "because this is the mock text desk and it has not read the text."
         )
 
     async def aclose(self) -> None:
