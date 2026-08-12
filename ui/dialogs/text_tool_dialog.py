@@ -38,6 +38,8 @@ class _Wording:
     source_label: str
     result_label: str
     width: int
+    speakable: bool = False
+    """Whether the answer is something the user will say out loud."""
 
 
 _WORDING = {
@@ -62,6 +64,9 @@ _WORDING = {
         source_label="Текст для разбора:",
         result_label="Что сказать о тексте вслух:",
         width=720,
+        # This answer is spoken, not quoted, so the pronunciation of it is part
+        # of the job. A translation is read off the screen or pasted onward.
+        speakable=True,
     ),
 }
 
@@ -70,6 +75,7 @@ class TextToolDialog(QDialog):
     """A window holding one text tool."""
 
     submitted = Signal(str)
+    speak_requested = Signal(str)
 
     def __init__(self, tool: TextTool, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -89,8 +95,10 @@ class TextToolDialog(QDialog):
             action=wording.action,
             source_label=wording.source_label,
             result_label=wording.result_label,
+            speakable=wording.speakable,
         )
         self._column.submitted.connect(self.submitted)
+        self._column.speak_requested.connect(self.speak_requested)
 
         layout = QVBoxLayout(self)
         layout.addWidget(self._column)

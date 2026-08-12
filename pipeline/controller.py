@@ -1,8 +1,8 @@
 """Pipeline controller: the only place that knows what follows what.
 
 Owns the lifecycle of both pipelines - start, stop, cancel, replay, state
-transitions and the per pipeline queues. One instance serves both, because some
-decisions cross them: a reply suggested for the meeting is spoken by the
+transitions and the per pipeline queues. One instance serves both: some
+decisions cross them, a reply suggested for the meeting being spoken by the
 outbound prompter.
 """
 
@@ -18,7 +18,11 @@ from core.events.audio import SpeechStarted, UtteranceCaptured
 from core.events.base import PipelineId
 from core.events.conversation import ConversationContextChanged
 from core.events.practice import PracticeStateChanged
-from core.events.prompter import PrompterReplayRequested, StopPlaybackRequested
+from core.events.prompter import (
+    PrompterPlaybackRequested,
+    PrompterReplayRequested,
+    StopPlaybackRequested,
+)
 from core.events.system import SessionStarted, SessionStopped
 from core.events.ui import (
     AnswerToggleRequested,
@@ -123,6 +127,7 @@ class PipelineController:
             subscribe(UtteranceCaptured, self._on_utterance),
             subscribe(SpeechStarted, self._on_speech_started, pipeline=PipelineId.INBOUND),
             subscribe(StopPlaybackRequested, self._on_stop_playback),
+            subscribe(PrompterPlaybackRequested, self._on_playback_requested),
             subscribe(PrompterReplayRequested, self._on_replay),
             subscribe(PrompterToggleRequested, self._on_prompter_toggle),
             subscribe(PrompterSpeedRequested, self._on_prompter_speed),
@@ -221,6 +226,14 @@ class PipelineController:
     async def _on_stop_playback(self, event: StopPlaybackRequested) -> None:
         await self._prompter.cancel(event.reason)
 
+    async def _on_playback_requested(self, event: PrompterPlaybackRequested) -> None:
+        """Speak a phrase the user asked to hear, wherever they asked from.
+
+        Same voice, tempo, stop button and inbound gate as a suggested reply: a
+        text being read out loud is not the other participant speaking.
+        """
+        await self._prompt(event.text, correlation_id=event.correlation_id)
+
     async def _on_replay(self, event: PrompterReplayRequested) -> None:
         """Speak the last prompt again."""
         await self._prompter.replay(self._processors[PipelineId.OUTBOUND])
@@ -277,7 +290,6 @@ class PipelineController:
             await self._prompt(spoken, correlation_id=cid)
         self._lifecycle.finish(cid, pipeline, succeeded=translated is not None)
 
-
     async def _prompt(self, text: str, *, correlation_id: UUID) -> None:
         """Offer the English phrase, in text and possibly in voice."""
         self._prompter.remember(correlation_id, text)
@@ -285,6 +297,3 @@ class PipelineController:
             await self._prompter.play(
                 self._processors[PipelineId.OUTBOUND], text, correlation_id=correlation_id
             )
-
-
-__all__ = ["PipelineController"]

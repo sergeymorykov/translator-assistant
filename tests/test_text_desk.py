@@ -66,10 +66,12 @@ class FakeClient:
         self.closed = True
 
 
-def desk(text: str, *, error: Exception | None = None) -> tuple[ClaudeTextDesk, FakeClient]:
-    """A desk wired to a fake client."""
+def desk(
+    text: str, *, error: Exception | None = None, review: bool = False
+) -> tuple[ClaudeTextDesk, FakeClient]:
+    """A desk wired to a fake client, with the checking pass off by default."""
     client = FakeClient(text, error=error)
-    return ClaudeTextDesk(client=client), client
+    return ClaudeTextDesk(client=client, review=review), client
 
 
 async def until(recorder: Recorder, bus: EventBus, event: type, count: int) -> None:
@@ -176,6 +178,57 @@ async def test_a_whole_text_is_allowed_to_be_long() -> None:
 
     assert client.messages.calls[0]["max_tokens"] == settings.TEXT_DESK_MAX_TOKENS
     assert settings.TEXT_DESK_MAX_TOKENS > settings.TRANSLATION_MAX_TOKENS
+
+
+# -- checking the draft against the original -------------------------------
+
+
+async def test_the_draft_is_checked_before_it_is_shown() -> None:
+    """Measured on a real article: unchecked drafts invent words and shift meaning."""
+    from config.prompts import TEXT_REVISION_PROMPT
+
+    provider, client = desk(ENGLISH, review=True)
+
+    await provider.translate(RUSSIAN)
+
+    assert len(client.messages.calls) == 2
+    assert client.messages.calls[1]["system"] == TEXT_REVISION_PROMPT
+
+
+async def test_the_check_sees_the_original_and_the_draft_together() -> None:
+    """It cannot find an invented word without the text that lacks it."""
+    provider, client = desk(ENGLISH, review=True)
+
+    await provider.translate(RUSSIAN)
+
+    sent = str(client.messages.calls[1]["messages"][0]["content"])
+    assert RUSSIAN in sent
+    assert ENGLISH in sent
+
+
+async def test_a_failed_check_leaves_the_draft_standing() -> None:
+    """A translation nobody checked is worth more than an empty field."""
+
+    class FailsOnTheSecondCall(FakeMessages):
+        async def create(self, **kwargs: Any) -> FakeReply:
+            self.calls.append(kwargs)
+            if len(self.calls) > 1:
+                raise RuntimeError("connection reset")
+            return FakeReply(ENGLISH)
+
+    client = FakeClient("")
+    client.messages = FailsOnTheSecondCall("")
+    provider = ClaudeTextDesk(client=client, review=True)
+
+    assert (await provider.translate(RUSSIAN)).text == ENGLISH
+
+
+async def test_the_check_can_be_switched_off() -> None:
+    provider, client = desk(ENGLISH, review=False)
+
+    await provider.translate(RUSSIAN)
+
+    assert len(client.messages.calls) == 1
 
 
 async def test_a_transport_failure_becomes_a_provider_failure() -> None:

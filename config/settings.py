@@ -29,29 +29,22 @@ AUDIO_SAMPLE_RATE = 16000
 
 AUDIO_CHANNELS = 1
 
-# Whether the application's windows are kept out of screen capture.
-#
-# On by default. The user shares their screen to show a slide or an editor, and
-# what the other participant then also sees is a panel of subtitles of their own
-# speech being translated back at them - a distraction the user cannot move out
-# of the way, because they are reading it. Windows leaves the windows on the
-# physical display and removes them from the capture (WDA_EXCLUDEFROMCAPTURE),
-# so nothing is lost on this side.
-#
-# A switch, not a rule: showing the panel on purpose has to stay possible.
+# Whether the application's windows are kept out of screen capture. On by
+# default: sharing a screen otherwise shows the other participant subtitles of
+# their own speech being translated back at them, beside the slide the user
+# meant to show - a distraction they cannot move out of the way, because they
+# are reading it. The windows stay on the physical display either way. A switch,
+# not a rule: showing the panel on purpose has to stay possible.
 HIDE_FROM_SCREEN_CAPTURE = True
 
-# The key that brings the window back, and sends it away again.
+# The key that brings the window back, and sends it away again. Needed because
+# the taskbar button goes with the window: Alt+Tab still reaches a minimized
+# assistant, but the task switcher is itself part of a shared screen and shows
+# the application's name for as long as it is held.
 #
-# Needed because the taskbar button goes with the window: Alt+Tab still reaches
-# a minimized assistant, but the task switcher is itself part of a shared screen
-# and shows the application's name for as long as it is held. A registered
-# hotkey puts nothing on the screen at all.
-#
-# One modifier at least, then a letter, a digit or F1-F24. It is taken from
-# every other program while the assistant runs, so it should be a combination
-# nothing else wants; if something already holds it, the interface says so at
-# start-up rather than failing silently.
+# One modifier at least, then a letter, a digit or F1-F24. It is taken from every
+# other program while the assistant runs, so it should be a combination nothing
+# else wants; one already held is reported at start-up rather than failing quietly.
 SHOW_WINDOW_HOTKEY = "Ctrl+Alt+A"
 
 # Prompter
@@ -177,19 +170,32 @@ INTERVIEWER_DEADLINE_S = 8.0
 # person who has nothing to say, so this is generous; the button moves on sooner.
 PRACTICE_ANSWER_TIMEOUT_S = 60.0
 
-# How long the rehearsal keeps listening after a fragment of an answer before
-# deciding the answer is over.
-#
-# The segmenter ends an utterance after VAD_SILENCE_TO_END_MS of silence, which
-# is right for a meeting phrase and wrong for a rehearsed answer: a pause to
-# think mid-sentence split one answer in two. The first half was taken as the
-# answer, and the second arrived while the next question was being asked and was
-# recorded as the answer to that one instead.
-#
-# Longer than the segmenter's pause on purpose - it has to outlast the silence
-# that ended the fragment - and short enough that the next question does not
-# feel delayed.
+# How long the rehearsal keeps listening after a fragment before deciding the
+# answer is over. The segmenter ends an utterance after VAD_SILENCE_TO_END_MS,
+# which is right for a meeting phrase and wrong for a rehearsed answer: a pause
+# to think split one answer in two, and the second half arrived while the next
+# question was being asked and was recorded as the answer to that one. Longer
+# than the segmenter's pause on purpose, and short enough not to feel like a
+# delay before the next question.
 PRACTICE_ANSWER_CONTINUATION_S = 2.5
+
+# How long the rehearsal waits for the suggested reply before listening for an
+# answer. The question travels the inbound pipeline, so the reply is written and
+# read out loud while the question is still being spoken; listening straight
+# after asking opened the answer window before the user had seen the reply, and
+# the assistant's own voice coming back through the microphone was taken as
+# their answer - which is what "the answer appears and vanishes" looked like.
+PRACTICE_SUGGESTION_WAIT_S = 20.0
+
+# How long to wait for any sign that a reply is being worked out at all. Without
+# it, a rehearsal with suggestions switched off would sit through the whole wait
+# above on every question, waiting for something nobody is preparing.
+PRACTICE_REPLY_GRACE_S = 2.0
+
+# The gap between a reply being published and its first block of audio reaching
+# the headphones. Waited out before asking whether they are quiet, because
+# silence that has not started yet reads as silence.
+PRACTICE_PLAYBACK_GRACE_S = 0.5
 
 # A voice of its own, so the question and the suggested reply are told apart by
 # ear rather than by reading the screen.
@@ -215,6 +221,28 @@ TEXT_DESK_MAX_CHARS = 6000
 TEXT_DESK_TIMEOUT_S = 120.0
 
 TEXT_DESK_DEADLINE_S = 120.0
+
+# Whether a translated text is checked against its original before being shown.
+#
+# On, because of what the unchecked drafts did. Measured on a news article:
+# "cooperation" came back as "международное сотрудничество" with the adjective
+# invented, "early investment" as "своевременные инвестиции" - a different claim
+# - "recycling systems" as "системы рециклинга" where Russian has its own words,
+# and "underground water resources" promoted to the narrower "водоносные
+# горизонты". Each is fluent and none is what the author wrote. Asking for
+# fidelity in the prompt prevented none of it; a second pass shown the original
+# and the draft together does. It costs one more request, and nothing here is on
+# the meeting's latency path.
+TEXT_DESK_REVIEW = True
+
+# How long the mouse has to rest on a word before it is pronounced.
+#
+# Nothing is spoken while the cursor is travelling: crossing a line of text on
+# the way to something else would otherwise fire a word every few pixels. Long
+# enough to mean "this one", short enough not to feel like a delay - and close
+# to how long a spoken word lasts, so resting on one word after another tracks
+# the cursor instead of falling behind it.
+WORD_HOVER_SETTLE_MS = 400
 
 # Speech recognition. A transcript scoring below this is discarded rather than
 # acted on: a quiet loopback produced "You" at 43%, and it was recorded as

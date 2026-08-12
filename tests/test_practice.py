@@ -42,6 +42,9 @@ def session(
     answers: list[str] | None = None,
     timeout: float = 5.0,
     continuation: float = 0.02,
+    reply_grace: float = 0.02,
+    suggestion_wait: float = 1.0,
+    playback_grace: float = 0.01,
 ) -> PracticeSession:
     """A rehearsal wired to scripted parts, with no voice and no audio."""
     return PracticeSession(
@@ -52,6 +55,9 @@ def session(
         voice=None,
         answer_timeout=timeout,
         continuation=continuation,
+        reply_grace=reply_grace,
+        suggestion_wait=suggestion_wait,
+        playback_grace=playback_grace,
     )
 
 
@@ -159,6 +165,99 @@ async def test_the_tail_of_an_answer_is_not_taken_as_the_next_one(bus: EventBus)
 
     heard = cast(list[PracticeAnswerHeard], listener.of(PracticeAnswerHeard))
     assert len(heard) == 1, "the second fragment belongs to the first answer"
+    practice.stop()
+
+
+async def test_the_answer_is_not_asked_for_until_the_reply_has_been_offered(
+    bus: EventBus,
+) -> None:
+    """The reply is written while the question is still being spoken.
+
+    Listening straight after asking opened the answer window before the user had
+    seen what to say, and the first thing that arrived was usually the
+    assistant's own voice reading it to them.
+    """
+    from core.events.answer import AnswerRequested, AnswerSuggested
+    from core.models.answer import SuggestedAnswer
+
+    listener = record_all(bus)
+    practice = session(bus, reply_grace=1.0, suggestion_wait=2.0)
+    practice.start()
+    bus.publish(PracticeStartRequested())
+    await until(listener, bus, PracticeQuestionAsked, 1)
+
+    bus.publish(AnswerRequested(pipeline=PipelineId.INBOUND, question="q"))
+    await bus.drain()
+    speak(bus)
+    await asyncio.sleep(0.05)
+    await bus.drain()
+    heard_before = listener.count(PracticeAnswerHeard)
+
+    bus.publish(
+        AnswerSuggested(
+            pipeline=PipelineId.INBOUND,
+            question="q",
+            answer=SuggestedAnswer(english="Say this", russian="Скажите это"),
+        )
+    )
+    await until(listener, bus, PracticeAnswerHeard, 1)
+
+    assert heard_before == 0, "the turn must not end before the reply is offered"
+    practice.stop()
+
+
+async def test_the_prompter_reading_the_reply_is_not_an_answer(bus: EventBus) -> None:
+    """It plays into the headphones the microphone sits next to."""
+    from core.events.prompter import PrompterPlaybackStarted
+
+    listener = record_all(bus)
+    practice = session(bus)
+    practice.start()
+    bus.publish(PracticeStartRequested())
+    await until(listener, bus, PracticeQuestionAsked, 1)
+
+    bus.publish(PrompterPlaybackStarted(pipeline=PipelineId.OUTBOUND, text="Say this"))
+    await bus.drain()
+    speak(bus)
+    await asyncio.sleep(0.05)
+    await bus.drain()
+
+    assert listener.count(PracticeAnswerHeard) == 0
+    practice.stop()
+
+
+async def test_a_noise_does_not_end_the_turn(bus: EventBus) -> None:
+    """A cough is not an answer, and must not bring the next question."""
+    listener = record_all(bus)
+    practice = session(bus, answers=["", ANSWER])
+    practice.start()
+    bus.publish(PracticeStartRequested())
+    await until(listener, bus, PracticeQuestionAsked, 1)
+
+    speak(bus)
+    await asyncio.sleep(0.05)
+    await bus.drain()
+    assert listener.count(PracticeAnswerHeard) == 0, "nothing recognizable, nothing heard"
+
+    speak(bus)
+    await until(listener, bus, PracticeAnswerHeard, 1)
+
+    heard = cast(list[PracticeAnswerHeard], listener.of(PracticeAnswerHeard))
+    assert heard[0].answer == ANSWER
+    practice.stop()
+
+
+async def test_a_rehearsal_without_suggestions_is_not_delayed(bus: EventBus) -> None:
+    """Nobody is preparing a reply, so there is nothing to wait for."""
+    listener = record_all(bus)
+    practice = session(bus, reply_grace=0.05, suggestion_wait=30.0)
+    practice.start()
+    bus.publish(PracticeStartRequested())
+    await until(listener, bus, PracticeQuestionAsked, 1)
+
+    speak(bus)
+    await until(listener, bus, PracticeAnswerHeard, 1)
+
     practice.stop()
 
 

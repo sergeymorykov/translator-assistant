@@ -9,23 +9,20 @@ from __future__ import annotations
 
 import logging
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Signal
 from PySide6.QtGui import QCloseEvent
-from PySide6.QtWidgets import (
-    QHBoxLayout,
-    QMainWindow,
-    QPushButton,
-    QSplitter,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QPushButton, QWidget
 
 from config import settings
 from core.event_bus import EventBus
 from core.events.answer import MeetingBriefChanged
 from core.events.base import PipelineId
 from core.events.practice import PracticeStartRequested, PracticeStopRequested
-from core.events.prompter import PrompterReplayRequested, StopPlaybackRequested
+from core.events.prompter import (
+    PrompterPlaybackRequested,
+    PrompterReplayRequested,
+    StopPlaybackRequested,
+)
 from core.events.text_desk import TextAnalysisRequested, TextTranslationRequested
 from core.events.ui import (
     AnswerToggleRequested,
@@ -52,11 +49,9 @@ from ui.panels.remote_panel import RemotePanel
 from ui.panels.status_panel import StatusPanel
 from ui.theme import STYLESHEET
 from ui.widgets.capture_shield import CaptureShield
+from ui.workspace import Panels, build_workspace
 
 logger = logging.getLogger(__name__)
-
-_MIN_FLANK = 340
-"""Narrowest either side column is set to, so the answer is not the whole window."""
 
 _HOTKEY_NOTICE_MS = 15000
 """Long enough to read once. With no taskbar button, it is how to get back."""
@@ -101,40 +96,16 @@ class MainWindow(QMainWindow):
     # -- layout ------------------------------------------------------------
 
     def _build_layout(self) -> QWidget:
-        """Three columns, with the answer in the middle one.
-
-        The answer is the only thing on screen that is read while somebody is
-        waiting, and it is read out loud rather than glanced at. It therefore
-        gets the middle column over the full height of the window, so the eyes
-        rest at the centre of the screen instead of travelling to a corner for
-        every reply. Everything else is arranged around it: what was said and
-        the log on the left, the notes and the settings on the right.
-        """
-        left = self._build_conversation_column()
-        right = self._build_side_column()
-        columns = QSplitter(Qt.Orientation.Horizontal)
-        columns.addWidget(left)
-        columns.addWidget(self._answer)
-        columns.addWidget(right)
-        # Equal flanks, and every pixel a wider window brings goes to the
-        # middle: that is what keeps the answer in the centre of the screen
-        # rather than merely between the other two. The width is taken from
-        # whichever flank needs more, so neither is squeezed to achieve it.
-        # The same floor on both, or a window narrow enough to squeeze them
-        # squeezes only the one that can give, and the centre moves.
-        flank = max(left.minimumSizeHint().width(), right.minimumSizeHint().width(), _MIN_FLANK)
-        left.setMinimumWidth(flank)
-        right.setMinimumWidth(flank)
-        columns.setSizes([flank, 2 * flank, flank])
-        columns.setStretchFactor(0, 0)
-        columns.setStretchFactor(1, 1)
-        columns.setStretchFactor(2, 0)
-
-        root = QWidget()
-        layout = QVBoxLayout(root)
-        layout.addLayout(self._build_session_controls())
-        layout.addWidget(columns, stretch=1)
-        return root
+        """The panels, arranged by :mod:`ui.workspace`."""
+        panels = Panels(
+            remote=self._remote,
+            answer=self._answer,
+            conversation=self._conversation,
+            brief=self._brief,
+            practice=self._practice,
+            devices=self._devices,
+        )
+        return build_workspace(panels, self._build_session_controls())
 
     def _build_session_controls(self) -> QHBoxLayout:
         controls = QHBoxLayout()
@@ -145,25 +116,6 @@ class MainWindow(QMainWindow):
         controls.addStretch(1)
         controls.addWidget(self._capture_shield)
         return controls
-
-    def _build_conversation_column(self) -> QWidget:
-        """What the other person said, and the record of the meeting under it."""
-        column = QSplitter(Qt.Orientation.Vertical)
-        column.addWidget(self._remote)
-        column.addWidget(self._conversation)
-        column.setStretchFactor(0, 2)
-        column.setStretchFactor(1, 1)
-        column.setSizes([430, 290])
-        return column
-
-    def _build_side_column(self) -> QWidget:
-        column = QWidget()
-        layout = QVBoxLayout(column)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self._brief, stretch=1)
-        layout.addWidget(self._practice)
-        layout.addWidget(self._devices)
-        return column
 
     # -- wiring ------------------------------------------------------------
 
@@ -185,6 +137,7 @@ class MainWindow(QMainWindow):
         self._practice.stop_requested.connect(self._request_practice_stop)
         self._text_tools.translation_requested.connect(self._request_text_translation)
         self._text_tools.analysis_requested.connect(self._request_text_analysis)
+        self._text_tools.speak_requested.connect(self._request_speech)
 
     def _connect_bridge(self) -> None:
         """Bus events become what is on screen."""
@@ -265,6 +218,9 @@ class MainWindow(QMainWindow):
 
     def _request_text_analysis(self, text: str) -> None:
         self._bus.publish(TextAnalysisRequested(text=text))
+
+    def _request_speech(self, text: str) -> None:
+        self._bus.publish(PrompterPlaybackRequested(pipeline=PipelineId.OUTBOUND, text=text))
 
     def _request_clear(self) -> None:
         self._bus.publish(ConversationClearRequested())

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -22,15 +23,19 @@ from PySide6.QtWidgets import (
 )
 
 from config import settings
+from ui.widgets.word_hover import WordHover
 
 _WORKING = "работаю…"
 _RUN_SHORTCUT = "Ctrl+Return"
+_LISTEN = "Произносить слово под курсором"
 
 
 class TextToolColumn(QGroupBox):
     """A field to paste into, a button, and the field the answer arrives in."""
 
     submitted = Signal(str)
+    speak_requested = Signal(str)
+    """One word of the answer, pointed at and therefore asked about."""
 
     def __init__(
         self,
@@ -40,11 +45,16 @@ class TextToolColumn(QGroupBox):
         action: str,
         source_label: str,
         result_label: str,
+        speakable: bool = False,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(title, parent)
         self._working = False
         """While it is, the state line says so rather than counting characters."""
+
+        self._hover: WordHover | None = None
+        self._listen: QCheckBox | None = None
+        """Present only where hearing the answer is part of the job."""
 
         caption = QLabel(hint)
         caption.setObjectName("caption")
@@ -74,6 +84,8 @@ class TextToolColumn(QGroupBox):
         layout.addLayout(self._build_controls())
         layout.addWidget(QLabel(result_label))
         layout.addWidget(self._result, stretch=3)
+        if speakable:
+            layout.addLayout(self._build_voice())
         self._show_length()
 
     def _build_controls(self) -> QHBoxLayout:
@@ -81,6 +93,35 @@ class TextToolColumn(QGroupBox):
         controls.addWidget(self._run)
         controls.addWidget(self._state, stretch=1)
         return controls
+
+    def _build_voice(self) -> QHBoxLayout:
+        """Hearing a word of the answer, for a column meant to be said out loud.
+
+        A word rather than the whole text: the user can read the paragraph, and
+        what they cannot do is say one particular word in it. Pointing at that
+        word is the smallest way to ask, and asking again costs nothing.
+        """
+        self._hover = WordHover(self._result, parent=self)
+        self._hover.word_hovered.connect(self._on_word_hovered)
+
+        self._listen = QCheckBox(_LISTEN)
+        self._listen.setToolTip(
+            "Наведите курсор на слово в результате, и оно прозвучит в наушниках. "
+            "Собеседник этого не слышит."
+        )
+        self._listen.setChecked(True)
+        self._listen.toggled.connect(self._hover.set_enabled)
+        self._hover.set_enabled(True)
+
+        voice = QHBoxLayout()
+        voice.addWidget(self._listen)
+        voice.addStretch(1)
+        return voice
+
+    def _on_word_hovered(self, word: str) -> None:
+        """Say which word is being pronounced, and ask for it."""
+        self._state.setText(f"произношу: {word}")
+        self.speak_requested.emit(word)
 
     # -- what the user typed -----------------------------------------------
 

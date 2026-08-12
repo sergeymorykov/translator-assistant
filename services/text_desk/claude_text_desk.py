@@ -13,7 +13,11 @@ import logging
 from typing import Any
 
 from config import settings
-from config.prompts import TEXT_ANALYSIS_PROMPT, TEXT_TRANSLATION_PROMPT
+from config.prompts import (
+    TEXT_ANALYSIS_PROMPT,
+    TEXT_REVISION_PROMPT,
+    TEXT_TRANSLATION_PROMPT,
+)
 from core.models.enums import Language
 from core.models.health import ServiceKind
 from core.models.text_desk import TranslatedText
@@ -37,12 +41,14 @@ class ClaudeTextDesk:
         max_tokens: int = settings.TEXT_DESK_MAX_TOKENS,
         timeout: float = settings.TEXT_DESK_TIMEOUT_S,
         deadline: float = settings.TEXT_DESK_DEADLINE_S,
+        review: bool = settings.TEXT_DESK_REVIEW,
         client: Any | None = None,
     ) -> None:
         self._model = model
         self._max_tokens = max_tokens
         self._timeout = timeout
         self._deadline = deadline
+        self._review = review
         self._client = client
         self._closed = False
 
@@ -61,15 +67,37 @@ class ClaudeTextDesk:
         return True
 
     async def translate(self, text: str) -> TranslatedText:
-        """The whole passage in the other language."""
+        """The whole passage in the other language, checked before it is shown."""
         source = detect_source(text)
         target = source.opposite
         instruction = (
             f"Translate this {_LANGUAGE_NAMES[source]} text into "
             f"{_LANGUAGE_NAMES[target]}:\n\n{text}"
         )
-        translated = await self._ask(TEXT_TRANSLATION_PROMPT, instruction, "translation")
-        return TranslatedText(text=translated, source=source, target=target)
+        draft = await self._ask(TEXT_TRANSLATION_PROMPT, instruction, "translation")
+        final = await self._revise(text, draft, target) if self._review else draft
+        return TranslatedText(text=final, source=source, target=target)
+
+    async def _revise(self, original: str, draft: str, target: Language) -> str:
+        """Read the draft against the original and correct what drifted.
+
+        A separate pass rather than a longer prompt, because the first pass
+        cannot see its own additions: it is writing fluent prose, and a word
+        that makes the sentence better reads as belonging there. Shown both
+        texts side by side, the same model finds them.
+
+        A review that fails leaves the draft standing. A translation nobody
+        checked is worth more than an empty field.
+        """
+        request = (
+            f"The original text:\n\n{original}\n\n"
+            f"The draft translation into {_LANGUAGE_NAMES[target]}:\n\n{draft}"
+        )
+        try:
+            return await self._ask(TEXT_REVISION_PROMPT, request, "revision")
+        except ProviderError as error:
+            logger.warning("The translation could not be checked: %s", error.message)
+            return draft
 
     async def analyze(self, text: str) -> str:
         """What the text deals with and what its author says about it."""

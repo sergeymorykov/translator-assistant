@@ -193,6 +193,18 @@
       next question had been asked and was recorded as the answer to that one.
       The rehearsal now keeps listening for `PRACTICE_ANSWER_CONTINUATION_S`
       after each fragment and joins them
+- [x] The answer window does not open until the suggested reply has been offered
+      and read out. The reply is written while the question is still being
+      spoken, so listening straight after asking ended the turn before the user
+      had read anything — and what ended it was usually the prompter's own voice
+      coming back through the microphone
+- [x] Speech heard while the prompter is speaking is not an answer, and speech
+      that comes back as nothing recognizable does not end the turn
+- [x] A rehearsal with suggestions switched off waits for none of that:
+      `PRACTICE_REPLY_GRACE_S` is how long it takes to notice nobody is
+      preparing a reply
+- [x] Waiting for the answer is its own module — there is more to a turn of
+      listening than a microphone, and none of it is about what to ask next
 - [ ] The interviewer's voice is downloaded on first use (~60 MB) and there is
       no sign of that in the interface; the first question just arrives late
 - [ ] Say something about the answer: grammar, word choice, whether it was
@@ -223,6 +235,19 @@
 - [x] The analysis is connected prose of 120-180 words, not a list. It is read
       out loud to somebody who has not seen the text, and a list read out loud
       sounds like a list being read out loud
+- [x] Pointing at a word of the analysis pronounces that word, in the
+      prompter's own voice. A word rather than the whole paragraph: the
+      paragraph can be read, and what cannot be read is how one word sounds
+- [x] Pointing is only an answer when the cursor rests. Nothing fires while it
+      travels, a word already spoken waits until the cursor has been elsewhere,
+      and a point below the text or past the end of a line is not a word — Qt
+      maps those onto the nearest character
+- [x] A translated text is checked against its original in a second pass before
+      it is shown. Measured on a news article, the unchecked drafts invented
+      "международное" in "международное сотрудничество", turned `early
+      investment` into "своевременные инвестиции", transliterated `recycling`
+      and promoted `underground water resources` to "водоносные горизонты".
+      Asking for fidelity in the prompt prevented none of it
 - [ ] The pasted texts are lost when the application closes
 - [ ] Measure how long a real paper's worth of text takes, and whether
       `TEXT_DESK_MAX_CHARS` is the right place to cut

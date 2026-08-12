@@ -24,12 +24,16 @@ class TextToolWindows(QObject):
 
     translation_requested = Signal(str)
     analysis_requested = Signal(str)
+    speak_requested = Signal(str)
+    """A word of an answer the user pointed at, and therefore asked to hear."""
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self._windows = {tool: TextToolDialog(tool, parent) for tool in TextTool}
         self._windows[TextTool.TRANSLATION].submitted.connect(self.translation_requested)
         self._windows[TextTool.ANALYSIS].submitted.connect(self.analysis_requested)
+        for window in self._windows.values():
+            window.speak_requested.connect(self.speak_requested)
 
     def window(self, tool: TextTool) -> TextToolDialog:
         """The window of one tool."""

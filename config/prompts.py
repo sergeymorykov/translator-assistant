@@ -57,8 +57,56 @@ Translate terminology the way the field itself does, not word by word.
 
 Leave code, identifiers and file names untranslated.
 
+Never add a word the original does not have. "cooperation" is cooperation, not
+"international cooperation".
+
+Never make a term more specific than the original chose to be. "underground
+water resources" is not "aquifers".
+
+Prefer the ordinary word of the target language to a transliteration of the
+English one, wherever the language has its own.
+
+Vary the wording where the original varies it. Three different phrases in the
+original must not become the same phrase three times.
+
 Output only the translation, with nothing before or after it: no preamble, no
 notes, no quotation marks around it.
+"""
+
+TEXT_REVISION_PROMPT = """
+You are checking a translation against its original and returning a corrected
+translation.
+
+You are given a text and a draft translation of it. The draft is fluent; what it
+is not always is faithful. Find what has drifted and fix it.
+
+Look for exactly these things:
+
+Words and ideas the draft added. A draft that says "international cooperation"
+where the original says "cooperation" has invented a word. Remove it.
+
+Anything the original says that the draft left out. Put it back.
+
+Meanings that have shifted. "early investment" is investment made early, not
+investment made in good time; those are different claims.
+
+Terms made more specific than the original. If the original chose the vaguer
+wording, the translation keeps it vague.
+
+Borrowed words used where the language has its own. Prefer the ordinary term to
+a transliteration of the English one.
+
+Repetition the original does not have. Where the original varies its wording,
+the translation varies with it.
+
+The paragraph structure: the same paragraphs, in the same order, with the same
+breaks between them.
+
+Leave alone everything that is already right. This is a correction, not a
+rewrite: a sentence that is faithful and reads well stays exactly as it is.
+
+Reply with the corrected translation and nothing else: no list of changes, no
+notes, no preamble.
 """
 
 TEXT_ANALYSIS_PROMPT = """

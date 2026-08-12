@@ -375,6 +375,22 @@ so a question and the reply suggested for it are told apart by ear. The
 microphone is muted while it speaks — otherwise it records the question as the
 answer to it.
 
+Nothing is asked of the user until they have been given the reply. The question
+travels the inbound pipeline, so the suggested answer is written and read out
+loud while the question itself is still being spoken — and a rehearsal that
+started listening straight after asking could have the turn over before the user
+had read anything. What ended it was usually the assistant's own voice: the
+prompter plays into the same headphones the microphone sits beside, so its reply
+came back as an answer to a question nobody had seen yet, and the next question
+followed at once. That is what "the answer appears and vanishes" was.
+
+So the rehearsal now waits for the reply to be offered and for the headphones to
+fall silent before the answer window opens, ignores anything heard while the
+prompter is speaking, and does not end a turn on speech that came back as
+nothing recognizable — a cough is not an answer. A rehearsal with suggestions
+switched off is not delayed by any of this: no reply is being prepared, and
+`PRACTICE_REPLY_GRACE_S` is how long it takes to notice.
+
 An answer is finished when the person stops talking, not when they pause. The
 segmenter ends an utterance after `VAD_SILENCE_TO_END_MS`, which is right for a
 phrase said in a meeting and wrong for an answer being thought through: one
@@ -401,6 +417,22 @@ which way it went. It counts words rather than letters — a Russian paragraph
 about Computer Science has more Latin letters in it than Cyrillic ones, and is
 still Russian.
 
+The draft is then checked against the original before it is shown, in a second
+call that is given both texts together. The reason is what the unchecked drafts
+did, measured on a news article: `cooperation` came back as "международное
+сотрудничество" with the adjective invented, `early investment` as "своевременные
+инвестиции" — investment made in good time is not investment made early —
+`recycling systems` as "системы рециклинга" where Russian has its own words, and
+`underground water resources` promoted to the narrower "водоносные горизонты".
+Every one of them is fluent, and none of them is what the author wrote.
+
+Asking for fidelity in the prompt did not prevent any of it, and could not: the
+first pass is writing prose, and a word that improves the sentence reads as
+belonging in it. Shown the original and the draft side by side, the same model
+finds them. It costs one more request, which nothing on this path is in a hurry
+for; `TEXT_DESK_REVIEW` switches it off. A check that fails leaves the draft
+standing — an unchecked translation beats an empty field.
+
 **Разбор текста** says what questions the text deals with and what its author
 argues, in English at B1. Two things about the shape of that answer follow from
 what is done with it — it is read out loud to somebody who has not seen the
@@ -410,6 +442,26 @@ under a minute of speaking. B1 is the point rather than a limitation: the
 sentence has to be sayable without stumbling and understood the first time. The
 terminology of the text is kept — it is what the conversation will be about —
 and everything around it is plain.
+
+Point at a word in the answer and it is pronounced into the headphones, in the
+prompter's voice and at its tempo. A word rather than the whole paragraph,
+because the paragraph is something the user can read: what they cannot do is say
+one particular word in it. Pointing is the smallest way to ask, and asking again
+costs nothing — which is what practising a word is.
+
+Nothing is spoken while the cursor is travelling. It has to rest on a word for
+`WORD_HOVER_SETTLE_MS` first, or crossing a line on the way somewhere else would
+fire a word every few pixels; and a word already spoken is not spoken again
+until the cursor has been elsewhere. A point below the text or past the end of a
+line is not a word at all — Qt maps such a point onto the nearest character,
+which would otherwise pronounce the end of the paragraph at anyone hovering near
+it. Neither is punctuation: a voice reading a full stop out loud teaches nobody
+anything. The tick box above the field switches the whole thing off.
+
+It is the meeting's own prompter that speaks, which is what makes the tempo and
+the gate over the inbound pipeline work here for free — a word read out loud is
+not the other participant speaking. The translation column has no such offer: a
+translation is quoted or read off the screen, not said.
 
 Both go to the same endpoint as everything else, with a budget of their own: a
 pasted passage is orders of magnitude longer than an utterance, so

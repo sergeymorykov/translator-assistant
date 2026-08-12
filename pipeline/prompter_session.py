@@ -84,7 +84,14 @@ class PrompterSession:
     async def play(
         self, processor: UtteranceProcessor, text: str, *, correlation_id: UUID
     ) -> None:
-        """Speak the phrase, cancellable at any moment."""
+        """Speak the phrase, cancellable at any moment.
+
+        Whatever was in the headphones stops first. Turns of the meeting are
+        serialized by the pipeline queue and never overlap on their own, but a
+        text the user asked to hear does not come from that queue - two voices
+        streaming into the same device at once would be neither.
+        """
+        await self.cancel(PlaybackStopReason.USER)
         self._stop_reason = PlaybackStopReason.USER
         self._barge_in.playback_started()
         self._karaoke.begin(correlation_id)
