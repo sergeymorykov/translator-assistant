@@ -14,6 +14,7 @@ from __future__ import annotations
 import importlib.util
 import logging
 import os
+import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -189,16 +190,31 @@ def _register_cuda_libraries() -> None:
         return
     _cuda_registered = True
     additions: list[str] = []
-    for package in _CUDA_PACKAGES:
-        for directory in _package_bin_dirs(package):
-            additions.append(str(directory))
-            try:
-                os.add_dll_directory(str(directory))
-            except OSError:  # already registered or vanished
-                logger.debug("Could not register %s for DLL search", directory)
+    for directory in _cuda_dirs():
+        additions.append(str(directory))
+        try:
+            os.add_dll_directory(str(directory))
+        except OSError:  # already registered or vanished
+            logger.debug("Could not register %s for DLL search", directory)
     if additions:
         os.environ["PATH"] = os.pathsep.join([*additions, os.environ.get("PATH", "")])
         logger.debug("Registered %d CUDA library directory(ies)", len(additions))
+
+
+def _cuda_dirs() -> tuple[Path, ...]:
+    """Where the CUDA DLLs are, however the application was started.
+
+    In a build there are no packages to look inside: PyInstaller has already
+    flattened the DLLs next to the interpreter, and that one directory is what
+    has to be registered instead.
+    """
+    if getattr(sys, "frozen", False):
+        bundled = Path(getattr(sys, "_MEIPASS", settings.ROOT_DIR))
+        return (bundled,) if bundled.is_dir() else ()
+    found: list[Path] = []
+    for package in _CUDA_PACKAGES:
+        found.extend(_package_bin_dirs(package))
+    return tuple(found)
 
 
 def _package_bin_dirs(package: str) -> tuple[Path, ...]:

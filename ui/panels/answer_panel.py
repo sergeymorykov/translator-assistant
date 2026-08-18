@@ -5,8 +5,13 @@ and the phrase the prompter speaks are the same text, and showing it twice made
 the second copy look like a different answer.
 
 Both languages are here. The English is what the user says; the Russian is how
-they check that it says what they mean before saying it. Below them is
-everything about the voice that reads it.
+they check that it says what they mean before saying it. It is centred in the
+panel, and the panel holds the middle column of the window, so what is read out
+loud while somebody waits sits where the eyes already are.
+
+Answers are kept rather than replaced. The next one can arrive for anything - a
+stray remark, the microphone catching something - and the answer the user was
+about to say would otherwise be gone.
 
 Nothing here reaches the meeting.
 """
@@ -17,21 +22,18 @@ from html import escape
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox,
     QFrame,
     QGroupBox,
-    QHBoxLayout,
     QLabel,
-    QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
 from ui.theme import SPOKEN_WORD_STYLE
-from ui.widgets.speed_control import SpeedControl
+from ui.widgets.answer_history import AnswerHistory
+from ui.widgets.prompter_controls import IDLE, PrompterControls
 
-_IDLE = "готов"
 _EMPTY = "—"
 _THINKING = "подбираю ответ…"
 
@@ -69,13 +71,15 @@ class AnswerPanel(QGroupBox):
         self._russian.setWordWrap(True)
         self._russian.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        self._playback = QLabel(_IDLE)
-        self._playback.setObjectName("playbackState")
+        self._history = AnswerHistory()
+        self._history.shown.connect(self._display)
+        self._controls = PrompterControls()
+        self._forward_controls()
 
-        self._build_widgets()
         layout = QVBoxLayout(self)
         layout.addWidget(self._build_answer(), stretch=1)
-        layout.addLayout(self._build_controls())
+        layout.addWidget(self._history)
+        layout.addWidget(self._controls)
 
     def _build_answer(self) -> QScrollArea:
         """Both languages inside one scrolling area, centred in it.
@@ -109,70 +113,24 @@ class AnswerPanel(QGroupBox):
         self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         return self._scroll
 
-    def _build_widgets(self) -> None:
-        """The controls over the voice that reads the answer."""
-        self._answers = QCheckBox("Предлагать ответы")
-        self._answers.setChecked(True)
-        self._answers.setToolTip(
-            "Подбирать ответ на вопрос собеседника. Перевод его слов работает в любом случае."
-        )
-        self._answers.toggled.connect(self.answers_toggled)
-
-        self._voice = QCheckBox("Голосовой суфлёр")
-        self._voice.setChecked(True)
-        self._voice.setToolTip("Произносить ответ в наушники. Собеседник этого не слышит.")
-        self._voice.toggled.connect(self.prompter_toggled)
-
-        self._speed = SpeedControl()
-        self._speed.speed_changed.connect(self.speed_requested)
-
-        self._replay = QPushButton("Повторить")
-        self._replay.clicked.connect(self.replay_requested)
-        self._stop = QPushButton("Стоп")
-        self._stop.setToolTip("Прервать произношение. Само оно не прерывается.")
-        self._stop.clicked.connect(self.stop_requested)
-
-    def _build_controls(self) -> QVBoxLayout:
-        """The switches under the answer, in rows narrow enough to fit.
-
-        Three rows rather than two: on one line the switches, the tempo and the
-        buttons demanded 712 pixels, which made this panel - now the middle
-        column - decide how wide the whole window has to be. Height is what
-        this column has plenty of.
-        """
-        offers = QHBoxLayout()
-        offers.addWidget(self._answers)
-        offers.addWidget(self._voice)
-        offers.addStretch(1)
-
-        tempo = QHBoxLayout()
-        tempo.addWidget(self._speed)
-        tempo.addStretch(1)
-
-        playback = QHBoxLayout()
-        playback.addWidget(self._playback, stretch=1)
-        playback.addWidget(self._replay)
-        playback.addWidget(self._stop)
-
-        controls = QVBoxLayout()
-        controls.addLayout(offers)
-        controls.addLayout(tempo)
-        controls.addLayout(playback)
-        return controls
+    def _forward_controls(self) -> None:
+        """The switches belong to the panel's users, not to the panel."""
+        self._controls.answers_toggled.connect(self.answers_toggled)
+        self._controls.prompter_toggled.connect(self.prompter_toggled)
+        self._controls.speed_requested.connect(self.speed_requested)
+        self._controls.replay_requested.connect(self.replay_requested)
+        self._controls.stop_requested.connect(self.stop_requested)
 
     # -- the answer --------------------------------------------------------
 
     def show_thinking(self, question: str) -> None:
         """A reply is being worked out for the question just asked."""
-        self._playback.setText(_THINKING)
+        self._controls.show_state(_THINKING)
 
     def show_answer(self, english: str, russian: str) -> None:
         """The suggestion, in the language spoken and the language checked."""
-        self._render(english)
-        self._russian.setText(russian)
-        self._playback.setText(_IDLE)
-        # A new answer starts at its beginning, not where the last one was read.
-        self._scroll.verticalScrollBar().setValue(0)
+        self._history.add(english, russian)
+        self._controls.show_state(IDLE)
 
     def show_declined(self, reason: str, failed: bool) -> None:
         """Say why there is no suggestion.
@@ -182,11 +140,9 @@ class AnswerPanel(QGroupBox):
         leaves the previous answer up, because losing it would punish the user
         for a network blip.
         """
-        self._playback.setText(f"не удалось: {reason}" if failed else "вопроса не было")
-        if failed:
-            return
-        self._render("")
-        self._russian.setText("")
+        self._controls.show_state(f"не удалось: {reason}" if failed else "вопроса не было")
+        if not failed and self._history.is_live:
+            self._display("", "")
 
     def show_heard(self, text: str, confidence: float) -> None:
         """What the user said themselves, when the microphone is listening.
@@ -198,66 +154,72 @@ class AnswerPanel(QGroupBox):
 
     def show_prompt(self, text: str) -> None:
         """A phrase the user said themselves, translated into English."""
-        self._render(text)
-        self._russian.setText("")
+        self._history.add(text, "")
 
     def show_streaming_prompt(self, text: str) -> None:
-        """The same, while the translator is still writing it."""
-        self._render(f"{text}…" if text else "")
+        """The same, while the translator is still writing it.
+
+        Not kept: it is the same phrase arriving, not another answer, and the
+        finished one is added when it is whole.
+        """
+        if self._history.is_live:
+            self._render(f"{text}…" if text else "")
 
     # -- the voice ---------------------------------------------------------
 
     def show_playing(self, text: str) -> None:
         """The phrase is being pronounced right now."""
-        self._render(text)
-        self._playback.setText("звучит…")
+        if self._history.is_live:
+            self._render(text)
+        self._controls.show_state("звучит…")
 
     def highlight_word(self, start: int, end: int) -> None:
         """Mark the word being pronounced, so the user can read along."""
-        self._render(self._phrase, highlight=(start, end))
+        if self._history.is_live:
+            self._render(self._phrase, highlight=(start, end))
 
     def show_finished(self, played_ms: float) -> None:
         """Playback ended normally."""
-        self._render(self._phrase)
-        self._playback.setText(f"{_IDLE} ({played_ms / 1000:.1f} с)")
+        if self._history.is_live:
+            self._render(self._phrase)
+        self._controls.show_state(f"{IDLE} ({played_ms / 1000:.1f} с)")
 
     def show_cancelled(self, reason: str, played_ms: float) -> None:
         """Playback was stopped; with barge-in off that means the user did it."""
-        self._render(self._phrase)
+        if self._history.is_live:
+            self._render(self._phrase)
         wording = "прервано собеседником" if reason == "barge_in" else "остановлено"
-        self._playback.setText(f"{wording}, {played_ms / 1000:.1f} с")
+        self._controls.show_state(f"{wording}, {played_ms / 1000:.1f} с")
 
     # -- settings ----------------------------------------------------------
 
     def set_answers_enabled(self, enabled: bool) -> None:
         """Reflect the setting without re-emitting the toggle."""
-        self._answers.blockSignals(True)
-        self._answers.setChecked(enabled)
-        self._answers.blockSignals(False)
+        self._controls.set_answers_enabled(enabled)
 
     def set_prompter_enabled(self, enabled: bool, reason: str) -> None:
         """Reflect the voice state without losing the text on screen."""
-        self._voice.blockSignals(True)
-        self._voice.setChecked(enabled)
-        self._voice.blockSignals(False)
-        self._replay.setEnabled(enabled)
-        self._speed.setEnabled(enabled)
-        if enabled:
-            self._playback.setText(_IDLE)
-        else:
-            self._playback.setText(f"выключен: {reason}" if reason else "выключен")
+        self._controls.set_prompter_enabled(enabled, reason)
 
     def set_speed(self, speed: float) -> None:
         """Show the tempo the prompter settled on, which may be clamped."""
-        self._speed.set_speed(speed)
+        self._controls.set_speed(speed)
 
     def clear(self) -> None:
         """Reset the panel for a new conversation."""
-        self._render("")
-        self._russian.setText("")
-        self._playback.setText(_IDLE)
+        self._history.clear()
+        self._display("", "")
+        self._controls.show_state(IDLE)
 
     # -- rendering ---------------------------------------------------------
+
+    def _display(self, english: str, russian: str) -> None:
+        """Put one answer on screen, from wherever in the history it came."""
+        self._render(english)
+        self._russian.setText(russian)
+        # A different answer starts at its beginning, not where the last one
+        # was being read.
+        self._scroll.verticalScrollBar().setValue(0)
 
     def _render(self, phrase: str, *, highlight: tuple[int, int] | None = None) -> None:
         """Draw the phrase, optionally with one word marked.

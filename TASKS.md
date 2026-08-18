@@ -165,6 +165,14 @@
 - [x] A device combo box no longer decides how wide the window is. Windows
       device names run to forty characters and made the settings column wider
       than the answer beside it; the name is elided and kept as a tooltip
+- [x] Answers are kept, not replaced: two arrows walk back through everything
+      offered. The next suggestion arrives for anything — a throat cleared, a
+      stray remark — and took the answer the user was about to say with it
+- [x] A new answer does not move what is being read. It is added and counted,
+      the position says there is something newer, and the voice leaves an older
+      answer on screen alone
+- [x] A window for the user's own prepared text: a centred column of a width the
+      eye takes in without moving the head, in larger type, scrollable
 - [ ] Check the user's pronunciation against the suggested answer — the other
       thing the microphone could be for, and the only reason to open it
 - [ ] Measure how often the suggestion is actually usable in a real meeting.
@@ -320,4 +328,29 @@
 
 ## Phase 8 — Packaging
 
-- [ ] Windows build
+- [x] Windows build: `python packaging/build.py` produces a 368 MB folder in
+      three minutes. One folder rather than one file — the application loads a
+      model, a voice and CUDA libraries by path, and a single-file build moves
+      those paths on every start
+- [x] Paths are measured from the executable in a build and from the source tree
+      otherwise, so the key, the models, the logs and the exports are where a
+      user would look for them
+- [x] `--gpu` bundles the CUDA runtime; without it the build recognizes on the
+      CPU, as it does from source. A choice because cuBLAS and cuDNN together
+      are several times the size of the rest of the build
+- [x] The Silero model is bundled. It is a file inside its package rather than
+      an import, and the first build fell back to the energy detector — found by
+      running the executable and reading its log
+- [x] Piper's espeak data is bundled. A native module reads it, and a native
+      module does not raise when its data is missing: the second build reached
+      "Loading Piper voice" and the window vanished with nothing after it
+- [x] No key, no models and no conversations in the build
+- [x] A missing key is said in the status bar, naming the file and the folder,
+      and it stays there. It used to be a line in the log while the meeting went
+      untranslated through the mock provider
+- [x] Half a downloaded voice is thrown away and fetched again. Closing the
+      window during a first start left the model without its settings, and
+      judging the voice present by the model alone made that permanent
+- [ ] An icon of its own, and a version resource on the executable
+- [ ] Nothing is signed, so Windows SmartScreen warns on first run
+- [ ] Measure a cold start of the build against a cold start from source

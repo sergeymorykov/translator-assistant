@@ -37,6 +37,20 @@ class VoiceSpec:
         return self.directory / f"{self.name}.onnx"
 
     @property
+    def config_path(self) -> Path:
+        """The settings Piper loads with the model. A voice is both files."""
+        return self.directory / f"{self.name}.onnx.json"
+
+    def is_downloaded(self) -> bool:
+        """Whether the whole voice is on disk, not merely the start of it.
+
+        A method rather than a property, and not only for style: it asks the
+        filesystem every time it is called, and the answer changes underneath
+        the caller when a download finishes between two of those calls.
+        """
+        return self.model_path.is_file() and self.config_path.is_file()
+
+    @property
     def install_hint(self) -> str:
         """What the user can run when the download fails."""
         return f"python -m piper.download_voices {self.name} --download-dir {self.directory}"
@@ -106,10 +120,18 @@ class PiperVoicePool:
         return voice
 
     def _ensure_downloaded(self) -> Path:
-        """Fetch the voice on first run; a missing file is not a failure yet."""
+        """Fetch the voice on first run; a missing file is not a failure yet.
+
+        A voice is two files, and a download interrupted between them - by
+        closing the window during a first start, which is exactly when it
+        happens - leaves one. Judging by the model alone made that state
+        permanent: every later start found the ``.onnx``, decided the voice was
+        there, and failed on the ``.json`` nothing would ever fetch again.
+        """
         path = self._spec.model_path
-        if path.is_file():
+        if self._spec.is_downloaded():
             return path
+        self._discard_partial()
         try:
             from piper.download_voices import download_voice
 
@@ -121,11 +143,19 @@ class PiperVoicePool:
                 f"the voice {self._spec.name} is missing and could not be downloaded "
                 f"({error}); run: {self._spec.install_hint}"
             )
-        if not path.is_file():
+        if not self._spec.is_downloaded():
             self._fail(
-                f"the download left no {path.name}; run: {self._spec.install_hint}"
+                f"the download left the voice {self._spec.name} incomplete; "
+                f"run: {self._spec.install_hint}"
             )
         return path
+
+    def _discard_partial(self) -> None:
+        """Clear half a voice, so the download has somewhere clean to land."""
+        for path in (self._spec.model_path, self._spec.config_path):
+            if path.is_file():
+                logger.info("Discarding an incomplete voice: %s", path.name)
+                path.unlink(missing_ok=True)
 
     def _fail(self, message: str) -> NoReturn:
         """Remember the failure, so every later phrase fails fast and quietly."""

@@ -485,6 +485,26 @@ centred both ways for the same reason.
 What was said and the log are on the left, the notes, the rehearsal and the
 devices on the right.
 
+Answers are kept rather than replaced. The next suggestion can arrive for
+anything — the other participant clearing their throat, a stray remark the
+microphone caught, the assistant hearing itself — and the answer the user was
+about to say would otherwise be gone at the moment they most need it. The two
+arrows under the text walk back through everything that has been offered,
+including phrases of the user's own that were translated for them to say. New
+answers keep arriving while an old one is being read: they are added and
+counted, and the position line says there is something newer, but nothing moves
+under the user's eyes until they ask for it. While an older answer is on screen
+the voice leaves it alone — what is being spoken and highlighted is always the
+newest one.
+
+"Мой текст" opens a window for something prepared beforehand and read out during
+the meeting: an opening, a description of the work, an answer written in
+advance. Nothing is done to it — it is not translated, analysed or sent
+anywhere. It is held in a centred column of a width the eye takes in without
+moving the head, in larger type, and it scrolls, because a prepared text is
+longer than a screen and the part being read has to be brought to the middle
+rather than hunted for at the bottom.
+
 A running line, as a news reader has, was considered instead and rejected. A
 suggested answer is two sentences and under forty words by design, so it fits on
 screen with nothing to scroll, and a moving line would fight the karaoke
@@ -586,6 +606,78 @@ Turns are ordered by when they were said. The two pipelines run at different
 speeds — an outbound turn only finishes once its prompt has been spoken — so
 recording them as their translations arrive would group all of one speaker's
 turns before the other's.
+
+## Building it
+
+```bash
+pip install -e ".[build]"
+python packaging/build.py
+```
+
+That produces `dist/TranslatorAssistant/`, with `TranslatorAssistant.exe` inside
+it. The whole folder is the application; the executable on its own will not run.
+Built here: 368 MB, about three minutes.
+
+`python packaging/build.py --gpu` bundles the CUDA runtime as well, which is
+what lets Whisper use an NVIDIA card — `large-v3-turbo` at 21.7% word error
+against `base`'s 31.6% on the CPU. It is a choice rather than the default
+because cuBLAS and cuDNN together are several times the size of everything else
+in the build, and a machine without an NVIDIA card gains nothing by carrying
+them. Without them the application falls back to the CPU by itself, exactly as
+it does from source.
+
+A one-folder build rather than a single file: the application loads a model, a
+voice and CUDA libraries by path at runtime, and a single-file build unpacks
+itself into a temporary directory on every start — which moves those paths,
+costs seconds before the window appears, and puts the downloaded models
+somewhere that is deleted afterwards.
+
+Three things are deliberately left out of it.
+
+**The `.env` file**, because it holds the API key and the folder is something
+that gets copied around. Put it next to `TranslatorAssistant.exe` by hand, once.
+In a build every path the application uses — the key, the models, the logs, the
+exported conversations — is measured from the executable's own directory rather
+than from a source tree that is no longer there.
+
+Without it the application still starts and still recognizes speech, but the
+meeting is not translated: translation falls back to the mock provider, whose
+output is the original text with a marker in front of it, and nothing is
+suggested, rehearsed or worked on. That used to be a line in the log, which is
+not where anyone is looking. It is now the first thing in the status bar, it
+names the file and the folder to put it in, and it stays there until something
+replaces it.
+
+**The models.** The Whisper model and the voices are hundreds of megabytes and
+are downloaded on first use either way. The first start is therefore slow and
+needs a network; every start after it is not.
+
+**What was said in a meeting.**
+
+Three things had to be added to the build that running from source gets for
+free, and all three were found by running the executable and reading its log
+rather than by reasoning about it.
+
+The Silero model is a file inside its package rather than an import, and without
+it the application had fallen back to the energy detector — the one that reports
+a quiet room as speech.
+
+The pronunciation rules Piper turns text into phonemes with are read by a native
+module, and a native module does not raise a Python exception when its data is
+missing: it takes the process with it. The first build reached "Loading Piper
+voice" and the window vanished, with nothing after that line in the log.
+
+And the CUDA libraries are found through the installed packages when running
+from source, which do not exist in a build; `services/stt/model_pool.py` looks
+beside the interpreter instead.
+
+One more thing the build made visible, in the application rather than in the
+packaging. A voice is two files, and a download interrupted between them — by
+closing the window during a first start, which is exactly when it happens —
+left one. Judging the voice present by its model alone made that state
+permanent: every later start found the `.onnx`, decided the voice was there, and
+failed on the `.json` that nothing would ever fetch again. Half a voice is now
+thrown away and downloaded again.
 
 ## Documents
 

@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 PROJECT_NAME = "AI Meeting Interpreter"
@@ -10,7 +11,15 @@ SOURCE_LANGUAGE = "ru"
 
 TARGET_LATENCY_MS = 2000
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
+# Everything the application reads or writes hangs off this: the .env file, the
+# models it downloads, the logs, the exported conversations. In a build there is
+# no source tree to measure from and the interpreter lives inside the folder, so
+# it is the executable's own directory - which is where a user would look.
+ROOT_DIR = (
+    Path(sys.executable).resolve().parent
+    if getattr(sys, "frozen", False)
+    else Path(__file__).resolve().parent.parent
+)
 
 # Logging
 LOG_DIR = ROOT_DIR / "logs"
@@ -40,11 +49,9 @@ HIDE_FROM_SCREEN_CAPTURE = True
 # The key that brings the window back, and sends it away again. Needed because
 # the taskbar button goes with the window: Alt+Tab still reaches a minimized
 # assistant, but the task switcher is itself part of a shared screen and shows
-# the application's name for as long as it is held.
-#
-# One modifier at least, then a letter, a digit or F1-F24. It is taken from every
-# other program while the assistant runs, so it should be a combination nothing
-# else wants; one already held is reported at start-up rather than failing quietly.
+# the application's name for as long as it is held. One modifier at least, then
+# a letter, a digit or F1-F24; it is taken from every other program while the
+# assistant runs, and one already held is reported at start-up.
 SHOW_WINDOW_HOTKEY = "Ctrl+Alt+A"
 
 # Prompter
@@ -57,18 +64,14 @@ PROMPTER_ENABLED_BY_DEFAULT = True
 # it, translation translates it, and the prompter speaks the result - which the
 # microphone hears again. Observed live, it filled the log with the user's own
 # voice, produced invented phrases from silence, and drove the endpoint to a
-# 47 second round trip.
-#
-# Nothing in the assistant's main job needs it: the questions come from the
-# meeting, and the answers are read by the user, not by the application.
+# 47 second round trip. Nothing in the assistant's main job needs it: the
+# questions come from the meeting, and the answers are read by the user.
 MICROPHONE_ENABLED_BY_DEFAULT = False
 
-# Whether remote speech interrupts the prompter automatically.
-#
-# Off by default. The prompter plays into the headphones, and the same
-# headphones are what the loopback captures, so its own voice comes back as the
-# other participant talking - measured live, it cut phrases off after 0.4 s with
-# nobody speaking. The stop button is the reliable version of the same thing.
+# Whether remote speech interrupts the prompter automatically. Off by default:
+# the prompter plays into the headphones the loopback captures, so its own voice
+# comes back as the other participant talking - measured live, it cut phrases off
+# after 0.4 s with nobody speaking. The stop button is the reliable version.
 BARGE_IN_ENABLED = False
 
 # Speech synthesis. "auto" prefers the local engine, then the network one, then
@@ -77,9 +80,9 @@ BARGE_IN_ENABLED = False
 # network round trip on top of it.
 TTS_ENGINE = "auto"
 
-# A Piper voice is two files, "<name>.onnx" and "<name>.onnx.json", downloaded
-# on first use. "lessac" is the reference English voice; "medium" is the quality
-# tier that stays comfortably faster than realtime on a CPU.
+# A Piper voice is two files, "<name>.onnx" and "<name>.onnx.json", downloaded on
+# first use. "lessac" is the reference English voice; "medium" stays comfortably
+# faster than realtime on a CPU.
 PIPER_VOICE = "en_US-lessac-medium"
 
 PIPER_VOICE_DIR = ROOT_DIR / "models" / "piper"
@@ -108,9 +111,9 @@ PROMPTER_SPEED_STEP = 0.05
 # translated rather than helping it.
 CONVERSATION_CONTEXT_SIZE = 10
 
-# The whole meeting, kept for the log panel and the export. This cap is a
-# safety net against a session that is never stopped, not an expected limit:
-# two hours of conversation is a few hundred turns.
+# The whole meeting, kept for the log panel and the export. A safety net against
+# a session that is never stopped, not an expected limit: two hours of
+# conversation is a few hundred turns.
 CONVERSATION_LOG_LIMIT = 5000
 
 EXPORT_DIR = ROOT_DIR / "conversations"
@@ -125,16 +128,15 @@ TRANSLATION_MODEL = "claude-sonnet-4.6"
 # One utterance is short; this only bounds a runaway reply.
 TRANSLATION_MAX_TOKENS = 512
 
-# Measured latency was 2.2-4.4 s, so the timeout has to sit well above it. This
-# one is the HTTP client's, which bounds the gap between reads rather than the
-# length of the whole reply.
+# Measured latency was 2.2-4.4 s, so this sits well above it. It is the HTTP
+# client's, bounding the gap between reads rather than the whole reply.
 TRANSLATION_TIMEOUT_S = 20.0
 
 # The whole translation, first byte to last. The client timeout above cannot do
 # this: as long as pieces keep arriving, a stream can run indefinitely, and one
 # reply was measured here at 32 s. A prompt that late is worse than none - the
-# conversation has moved on, and the pipeline queue was held the whole time.
-# Typical replies are 1.6-3.4 s, so this leaves ample room before giving up.
+# conversation has moved on, and the queue was held the whole time. Typical
+# replies are 1.6-3.4 s, so this leaves ample room.
 TRANSLATION_DEADLINE_S = 10.0
 
 # Suggested replies. The same endpoint as translation, so the same caveats
@@ -171,20 +173,17 @@ INTERVIEWER_DEADLINE_S = 8.0
 PRACTICE_ANSWER_TIMEOUT_S = 60.0
 
 # How long the rehearsal keeps listening after a fragment before deciding the
-# answer is over. The segmenter ends an utterance after VAD_SILENCE_TO_END_MS,
-# which is right for a meeting phrase and wrong for a rehearsed answer: a pause
-# to think split one answer in two, and the second half arrived while the next
-# question was being asked and was recorded as the answer to that one. Longer
-# than the segmenter's pause on purpose, and short enough not to feel like a
-# delay before the next question.
+# answer is over. VAD_SILENCE_TO_END_MS is right for a meeting phrase and wrong
+# for a rehearsed answer: a pause to think split one answer in two, and its
+# second half was recorded as the answer to the next question. Longer than the
+# segmenter's pause on purpose, short enough not to delay the next question.
 PRACTICE_ANSWER_CONTINUATION_S = 2.5
 
 # How long the rehearsal waits for the suggested reply before listening for an
-# answer. The question travels the inbound pipeline, so the reply is written and
-# read out loud while the question is still being spoken; listening straight
-# after asking opened the answer window before the user had seen the reply, and
-# the assistant's own voice coming back through the microphone was taken as
-# their answer - which is what "the answer appears and vanishes" looked like.
+# answer. The reply is written and read out loud while the question is still
+# being spoken, so listening straight after asking opened the answer window
+# before the user had seen it - and the assistant's own voice, back through the
+# microphone, was taken as their answer.
 PRACTICE_SUGGESTION_WAIT_S = 20.0
 
 # How long to wait for any sign that a reply is being worked out at all. Without
@@ -202,9 +201,9 @@ PRACTICE_PLAYBACK_GRACE_S = 0.5
 AGENT_VOICE = "en_US-ryan-medium"
 
 # Working with a text that is not part of the conversation: a passage to
-# translate, or one to be summed up before talking about it. Both are pasted by
-# hand and read afterwards, so nothing here is on the meeting's latency path -
-# the budget is the user's patience, not two seconds.
+# translate, or one to be summed up before talking about it. Pasted by hand and
+# read afterwards, so nothing here is on the meeting's latency path - the budget
+# is the user's patience, not two seconds.
 TEXT_DESK_MODEL = TRANSLATION_MODEL
 
 # A pasted passage is orders of magnitude longer than an utterance, and a
@@ -228,20 +227,16 @@ TEXT_DESK_DEADLINE_S = 120.0
 # "cooperation" came back as "международное сотрудничество" with the adjective
 # invented, "early investment" as "своевременные инвестиции" - a different claim
 # - "recycling systems" as "системы рециклинга" where Russian has its own words,
-# and "underground water resources" promoted to the narrower "водоносные
-# горизонты". Each is fluent and none is what the author wrote. Asking for
-# fidelity in the prompt prevented none of it; a second pass shown the original
-# and the draft together does. It costs one more request, and nothing here is on
-# the meeting's latency path.
+# and "underground water resources" promoted to "водоносные горизонты". Each is
+# fluent and none is what the author wrote. Asking for fidelity in the prompt
+# prevented none of it; a second pass shown the original and the draft together
+# does, at one more request nothing here is in a hurry for.
 TEXT_DESK_REVIEW = True
 
-# How long the mouse has to rest on a word before it is pronounced.
-#
-# Nothing is spoken while the cursor is travelling: crossing a line of text on
-# the way to something else would otherwise fire a word every few pixels. Long
-# enough to mean "this one", short enough not to feel like a delay - and close
-# to how long a spoken word lasts, so resting on one word after another tracks
-# the cursor instead of falling behind it.
+# How long the mouse has to rest on a word before it is pronounced. Nothing is
+# spoken while the cursor travels: crossing a line on the way somewhere else
+# would fire a word every few pixels. Close to how long a spoken word lasts, so
+# resting on one word after another tracks the cursor instead of falling behind.
 WORD_HOVER_SETTLE_MS = 400
 
 # Speech recognition. A transcript scoring below this is discarded rather than
@@ -252,7 +247,6 @@ WORD_HOVER_SETTLE_MS = 400
 MIN_TRANSCRIPT_CONFIDENCE = 0.5
 
 # Whisper. Measured here on noisy synthesized speech, GPU float16 unless noted:
-#   model             mean WER   speed   VRAM
 #   base              31.6%      60x     347 MiB   (5.6x on CPU int8)
 #   small             32.2%      30x     763 MiB   (1.9x on CPU int8)
 #   medium            28.9%      18x     2107 MiB
@@ -260,10 +254,9 @@ MIN_TRANSCRIPT_CONFIDENCE = 0.5
 #
 # "auto" picks by device. On a GPU the speed of every model is far inside the
 # budget, so the choice is about accuracy: turbo was the only one to keep
-# "асинхронный" intact, where smaller models produced "синхронный" - an
-# inversion that would travel straight into the translation.
-# On a CPU the ranking is reversed by speed: anything above "base" spends the
-# whole latency budget.
+# "асинхронный" intact, where smaller models produced "синхронный" - an inversion
+# that would travel straight into the translation. On a CPU the ranking is
+# reversed by speed: anything above "base" spends the whole latency budget.
 WHISPER_MODEL_SIZE = "auto"
 
 WHISPER_MODEL_ON_GPU = "large-v3-turbo"

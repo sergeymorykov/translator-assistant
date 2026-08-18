@@ -46,6 +46,11 @@ dev = [
     "mypy>=1.11",
     "ruff>=0.6",
 ]
+build = [
+    # Packs the application and its interpreter into one Windows folder. Only
+    # needed to produce a build; running from the source tree does not use it.
+    "pyinstaller>=6.11",
+]
 
 [project.scripts]
 translator-assistant = "main:main"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -15,6 +16,7 @@ from core.models.enums import Language
 from core.models.speech import WordMark
 from services.errors import ProviderError, ProviderUnavailableError
 from services.tts import PiperTextToSpeechProvider, TextToSpeechProvider
+from services.tts.voice_pool import PiperVoicePool, VoiceSpec
 from tests.fake_tts import PIPER_RATE, FakeAudioChunk, FakePool, FakeVoice, tone_pcm
 
 
@@ -227,3 +229,72 @@ async def test_synthesis_does_not_block_the_loop() -> None:
     ticker.cancel()
 
     assert ticks > 5, "the loop was blocked while the voice was working"
+
+
+# -- the voice on disk -----------------------------------------------------
+
+
+def spec_in(directory: Path) -> VoiceSpec:
+    """A voice that would live in a directory of the test's own."""
+    return VoiceSpec(name="en_US-test-medium", directory=directory)
+
+
+def write(spec: VoiceSpec, *, model: bool = True, config: bool = True) -> None:
+    """Put as much of the voice on disk as the test wants there."""
+    spec.directory.mkdir(parents=True, exist_ok=True)
+    if model:
+        spec.model_path.write_bytes(b"onnx")
+    if config:
+        spec.config_path.write_text("{}", encoding="utf-8")
+
+
+def test_a_whole_voice_is_not_downloaded_again(tmp_path: Path) -> None:
+    spec = spec_in(tmp_path)
+    write(spec)
+
+    assert PiperVoicePool(spec)._ensure_downloaded() == spec.model_path
+
+
+def test_half_a_voice_is_not_a_voice(tmp_path: Path) -> None:
+    """An interrupted download leaves the model without its settings."""
+    spec = spec_in(tmp_path)
+    write(spec, config=False)
+
+    assert not spec.is_downloaded()
+
+
+def test_half_a_voice_is_thrown_away_and_fetched_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Judging by the model alone made an interrupted download permanent."""
+    import piper.download_voices
+
+    spec = spec_in(tmp_path)
+    write(spec, config=False)
+    downloads: list[str] = []
+
+    def fake_download(name: str, directory: Path) -> None:
+        downloads.append(name)
+        write(spec)
+
+    monkeypatch.setattr(piper.download_voices, "download_voice", fake_download)
+
+    assert PiperVoicePool(spec)._ensure_downloaded() == spec.model_path
+    assert downloads == [spec.name]
+
+
+def test_a_download_that_leaves_half_a_voice_is_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Better to say so than to fail on the missing file at every phrase."""
+    import piper.download_voices
+
+    spec = spec_in(tmp_path)
+
+    def fake_download(name: str, directory: Path) -> None:
+        write(spec, config=False)
+
+    monkeypatch.setattr(piper.download_voices, "download_voice", fake_download)
+
+    with pytest.raises(ProviderUnavailableError, match="incomplete"):
+        PiperVoicePool(spec)._ensure_downloaded()

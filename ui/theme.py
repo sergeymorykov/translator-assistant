@@ -83,6 +83,19 @@ QListWidget {
 }
 """
 
+READING_TEXT_STYLE: Final = """
+QPlainTextEdit {
+    font-size: 21px;
+    line-height: 165%;
+    padding: 24px;
+}
+"""
+"""A text the user reads out loud rather than glances at.
+
+Larger and looser than anything else in the interface, because it is read at
+speaking pace by someone who must not lose their place in it.
+"""
+
 SPOKEN_WORD_STYLE: Final = "background-color: #ffd54a; color: #1a1a1a; border-radius: 3px;"
 """Highlight of the word the prompter is pronouncing.
 

@@ -16,7 +16,7 @@ import logging
 from collections.abc import Callable, Coroutine
 from typing import Any
 
-from config import settings
+from config import credentials, settings
 from core.event_bus import EventBus, OverflowPolicy, Subscription
 from core.events.text_desk import (
     TextAnalysisRequested,
@@ -31,7 +31,17 @@ from services.text_desk.text_desk_provider import TextDeskProvider
 
 logger = logging.getLogger(__name__)
 
-_NOT_CONFIGURED = "the endpoint is not configured"
+_NOT_CONFIGURED = (
+    f"no API key. Put a {credentials.ENV_FILE.name} file next to the application, "
+    f"in {credentials.ENV_FILE.parent}"
+)
+"""Says what to do, not only what is wrong.
+
+"The endpoint is not configured" is true and useless: the user then has the same
+question they started with. It is the first thing anyone meets in a fresh build,
+where the key file is the one thing the build deliberately does not carry.
+"""
+
 _NO_TEXT = "there is no text to work on"
 
 Work = Coroutine[Any, Any, None]

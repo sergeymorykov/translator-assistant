@@ -341,7 +341,7 @@ async def test_without_an_endpoint_it_says_so(bus: EventBus) -> None:
 
     failure = cast(list[TextDeskFailed], listener.of(TextDeskFailed))[0]
     assert failure.tool is TextTool.ANALYSIS
-    assert "not configured" in failure.reason
+    assert ".env" in failure.reason, "the message has to say what to do about it"
     instance.stop()
 
 
@@ -525,6 +525,38 @@ def test_a_failure_reaches_the_window_that_waited(qt_app: object, bus: EventBus)
 
     assert "не удалось" in tools.window(TextTool.ANALYSIS)._column._state.text()
     assert "не удалось" not in tools.window(TextTool.TRANSLATION)._column._state.text()
+    window.close()
+
+
+def test_a_missing_key_is_said_at_start_up_rather_than_only_logged(
+    qt_app: object, bus: EventBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is most of the application, and a build deliberately ships without it."""
+    from config import credentials
+    from ui import main_window as window_module
+    from ui.event_bridge import EventBridge
+
+    monkeypatch.setattr(credentials, "is_configured", lambda: False)
+    window = window_module.MainWindow(bus, EventBridge(bus))
+
+    message = window.statusBar().currentMessage()
+
+    assert ".env" in message
+    assert "перевод" in message, "what stops working has to be part of it"
+    window.close()
+
+
+def test_a_configured_key_leaves_the_status_bar_to_the_hotkey(
+    qt_app: object, bus: EventBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from config import credentials
+    from ui import main_window as window_module
+    from ui.event_bridge import EventBridge
+
+    monkeypatch.setattr(credentials, "is_configured", lambda: True)
+    window = window_module.MainWindow(bus, EventBridge(bus))
+
+    assert ".env" not in window.statusBar().currentMessage()
     window.close()
 
 

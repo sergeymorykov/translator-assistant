@@ -13,7 +13,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QPushButton, QWidget
 
-from config import settings
+from config import credentials, settings
 from core.event_bus import EventBus
 from core.events.answer import MeetingBriefChanged
 from core.events.base import PipelineId
@@ -37,6 +37,7 @@ from core.events.ui import (
 )
 from core.models.audio import AudioDeviceInfo
 from core.models.enums import AudioDeviceRole, PlaybackStopReason
+from ui.dialogs.reading_dialog import ReadingDialog
 from ui.dialogs.text_tool_windows import TextToolWindows
 from ui.event_bridge import EventBridge
 from ui.global_hotkey import WindowHotkey
@@ -55,6 +56,9 @@ logger = logging.getLogger(__name__)
 
 _HOTKEY_NOTICE_MS = 15000
 """Long enough to read once. With no taskbar button, it is how to get back."""
+
+_UNTIL_REPLACED = 0
+"""Qt's timeout for a status message that does not fade on its own."""
 
 
 class MainWindow(QMainWindow):
@@ -83,15 +87,43 @@ class MainWindow(QMainWindow):
         self._start = QPushButton("Начать встречу")
         self._stop = QPushButton("Завершить")
         self._text_tools = TextToolWindows(self)
-        self._capture_shield = CaptureShield([self, *self._text_tools.windows()])
+        self._reading = ReadingDialog(self)
+        self._reading_button = QPushButton(self._reading.windowTitle())
+        self._reading_button.setToolTip(
+            "Ваш собственный текст, который вы будете читать вслух — отдельное окно поверх этого"
+        )
+        self._capture_shield = CaptureShield(
+            [self, self._reading, *self._text_tools.windows()]
+        )
         self._hotkey = WindowHotkey(self)
 
         self.setCentralWidget(self._build_layout())
         self.statusBar().addPermanentWidget(self._status, 1)
-        self.statusBar().showMessage(self._hotkey.status(), _HOTKEY_NOTICE_MS)
+        self._announce()
         self._connect_controls()
         self._connect_bridge()
         self._set_running(False)
+
+    def _announce(self) -> None:
+        """The first thing worth saying at start-up, if anything is.
+
+        A missing key outranks everything else. Without it the meeting is not
+        translated - it falls back to the mock provider, whose output looks like
+        a translation with a marker in front of it - and nothing is suggested,
+        rehearsed or worked on. That degradation used to be a line in the log,
+        which is not where a user is looking, so it stays on screen until
+        something replaces it rather than fading like the hotkey notice.
+        """
+        if credentials.is_configured():
+            self.statusBar().showMessage(self._hotkey.status(), _HOTKEY_NOTICE_MS)
+            return
+        logger.warning("No API key; the meeting will not be translated")
+        self.statusBar().showMessage(
+            f"Нет ключа: положите файл {credentials.ENV_FILE.name} рядом с программой "
+            f"({credentials.ENV_FILE.parent}). Без него не работают перевод, "
+            f"подсказки, тренировка и работа с текстом.",
+            _UNTIL_REPLACED,
+        )
 
     # -- layout ------------------------------------------------------------
 
@@ -113,6 +145,7 @@ class MainWindow(QMainWindow):
         controls.addWidget(self._stop)
         for button in self._text_tools.buttons():
             controls.addWidget(button)
+        controls.addWidget(self._reading_button)
         controls.addStretch(1)
         controls.addWidget(self._capture_shield)
         return controls
@@ -138,6 +171,7 @@ class MainWindow(QMainWindow):
         self._text_tools.translation_requested.connect(self._request_text_translation)
         self._text_tools.analysis_requested.connect(self._request_text_analysis)
         self._text_tools.speak_requested.connect(self._request_speech)
+        self._reading_button.clicked.connect(self._reading.bring_to_front)
 
     def _connect_bridge(self) -> None:
         """Bus events become what is on screen."""
